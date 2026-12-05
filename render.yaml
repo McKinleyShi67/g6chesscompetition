@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: g6-chess-tournament
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: ARBITER_PASSCODE
+        generateValue: true

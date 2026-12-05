@@ -1,0 +1,1027 @@
+import type {
+  DivisionId,
+  DivisionState,
+  Match,
+  MatchResult,
+  Player,
+  PodiumSlots,
+  Round,
+  StandingRow,
+} from '../types/tournament';
+
+export function isPlayerActive(player: Player): boolean {
+  return !player.withdrawn && player.checkedIn !== false;
+}
+
+export function isPresentBothDays(player: Player): boolean {
+  return !player.withdrawn && player.checkedIn !== false && player.checkedInDay2 !== false;
+}
+
+/**
+ * Computes the knockout break size as a power of 2 closest to ~35% of eligible players.
+ * Clamped to [2, highest power of 2 <= count], or 0 if fewer than 2 players.
+ */
+export function computeBreakSize(eligibleCount: number): number {
+  if (eligibleCount < 2) return 0;
+  const target = eligibleCount * 0.35;
+  let best = 2;
+  let bestDiff = Math.abs(2 - target);
+
+  for (let p = 4; p <= eligibleCount; p *= 2) {
+    const diff = Math.abs(p - target);
+    if (diff <= bestDiff) {
+      best = p;
+      bestDiff = diff;
+    }
+  }
+  return best;
+}
+
+export function getTargetBreakSize(division: DivisionState): number {
+  const pool = division.checkInDay2Finalized
+    ? division.players.filter(isPresentBothDays)
+    : division.players.filter(isPlayerActive);
+  const count = pool.length;
+  if (count < 2) return 0;
+  if (division.breakSize && division.breakSize >= 2 && division.breakSize <= count) {
+    return division.breakSize;
+  }
+  return computeBreakSize(count);
+}
+
+export function assignRoomsToMatches(matches: Match[], rooms: string[]): Match[] {
+  if (rooms.length <= 1) {
+    const roomName = rooms[0] ?? 'Room 1';
+    return matches.map((m) => ({
+      ...m,
+      roomIndex: 0,
+      roomName,
+    }));
+  }
+  const splitAt = Math.ceil(matches.length / rooms.length);
+  return matches.map((m, idx) => {
+    const roomIndex = Math.min(rooms.length - 1, Math.floor(idx / Math.max(1, splitAt)));
+    return {
+      ...m,
+      roomIndex,
+      roomName: rooms[roomIndex] ?? `Room ${roomIndex + 1}`,
+    };
+  });
+}
+
+export function finalizeCheckIn(division: DivisionState): DivisionState {
+  const checkedInCount = division.players.filter((p) => p.checkedIn !== false).length;
+  const breakSize = computeBreakSize(checkedInCount);
+  const updatedPlayers = division.players.map((p) => {
+    if (p.checkedIn === false) {
+      return { ...p, checkedInDay2: false, withdrawn: true, withdrawReason: 'Absent Day 1' };
+    }
+    return {
+      ...p,
+      checkedIn: true,
+      withdrawn: p.withdrawReason === 'Absent Day 1' || p.withdrawReason === 'Did Not Check In' ? false : p.withdrawn,
+      withdrawReason:
+        p.withdrawReason === 'Absent Day 1' || p.withdrawReason === 'Did Not Check In' ? undefined : p.withdrawReason,
+    };
+  });
+
+  return {
+    ...division,
+    checkInFinalized: true,
+    breakSize,
+    players: updatedPlayers,
+  };
+}
+
+export function finalizeDay2CheckIn(division: DivisionState): DivisionState {
+  const updatedPlayers = division.players.map((p) => {
+    // Only players present Day 1 and checked in Day 2 remain active
+    if (p.checkedIn === false) {
+      return { ...p, checkedInDay2: false, withdrawn: true, withdrawReason: p.withdrawReason ?? 'Absent Day 1' };
+    }
+    if (p.checkedInDay2 === false) {
+      return { ...p, withdrawn: true, withdrawReason: 'Absent Day 2' };
+    }
+    return {
+      ...p,
+      checkedInDay2: true,
+      withdrawn: p.withdrawReason === 'Absent Day 2' ? false : p.withdrawn,
+      withdrawReason: p.withdrawReason === 'Absent Day 2' ? undefined : p.withdrawReason,
+    };
+  });
+
+  const bothDaysCount = updatedPlayers.filter(isPresentBothDays).length;
+  const breakSize = computeBreakSize(bothDaysCount);
+
+  return {
+    ...division,
+    checkInDay2Finalized: true,
+    breakSize,
+    players: updatedPlayers,
+  };
+}
+
+export function getMatchPoints(result: MatchResult): { white: number; black: number } {
+  switch (result) {
+    case 'W_WIN':
+    case 'W_TB':
+    case 'W_FORFEIT_WIN':
+    case 'BYE':
+      return { white: 2, black: 0 };
+    case 'B_WIN':
+    case 'B_TB':
+    case 'B_FORFEIT_WIN':
+      return { white: 0, black: 2 };
+    case 'DRAW':
+      return { white: 1, black: 1 };
+    case 'DOUBLE_FORFEIT':
+    case 'PENDING':
+    case 'BLITZ_LIVE':
+    default:
+      return { white: 0, black: 0 };
+  }
+}
+
+export function isMatchCompleted(match: Match): boolean {
+  return match.result !== 'PENDING' && match.result !== 'BLITZ_LIVE';
+}
+
+export function isRoundCompleted(round: Round | undefined): boolean {
+  if (!round || round.matches.length === 0) return false;
+  return round.matches.every(isMatchCompleted);
+}
+
+export function getPrelimRounds(division: DivisionState): Round[] {
+  return division.rounds.filter((r) => r.stage === 'PRELIM');
+}
+
+export function getKnockoutRounds(division: DivisionState): Round[] {
+  return division.rounds.filter((r) => r.stage === 'KNOCKOUT' || r.stage === 'SEMIFINAL' || r.stage === 'FINAL');
+}
+
+export function computeStandings(division: DivisionState): StandingRow[] {
+  const prelimRounds = getPrelimRounds(division);
+  const playerMap = new Map<string, Player>();
+  for (const p of division.players) {
+    playerMap.set(p.id, p);
+  }
+
+  interface Accumulator {
+    player: Player;
+    points: number;
+    progressive: number;
+    wins: number;
+    draws: number;
+    losses: number;
+    byes: number;
+    gamesPlayed: number;
+    colorBalance: number;
+    lastColor: 'W' | 'B' | null;
+    opponentIds: string[];
+    headToHead: Map<string, number>; // opponentId -> net points diff
+    roundHistory: StandingRow['roundHistory'];
+  }
+
+  const accMap = new Map<string, Accumulator>();
+  for (const p of division.players) {
+    accMap.set(p.id, {
+      player: p,
+      points: 0,
+      progressive: 0,
+      wins: 0,
+      draws: 0,
+      losses: 0,
+      byes: 0,
+      gamesPlayed: 0,
+      colorBalance: 0,
+      lastColor: null,
+      opponentIds: [],
+      headToHead: new Map(),
+      roundHistory: [],
+    });
+  }
+
+  for (const round of prelimRounds) {
+    const scoredThisRound = new Set<string>();
+
+    for (const match of round.matches) {
+      const wAcc = accMap.get(match.whiteId);
+      const bAcc = match.blackId ? accMap.get(match.blackId) : undefined;
+
+      if (match.result === 'BYE' || !match.blackId) {
+        if (wAcc && match.result !== 'PENDING') {
+          wAcc.points += 2;
+          wAcc.byes += 1;
+          wAcc.roundHistory.push({
+            roundNumber: round.number,
+            score: 2,
+            color: 'BYE',
+            outcome: 'BYE',
+          });
+          scoredThisRound.add(wAcc.player.id);
+        }
+        continue;
+      }
+
+      if (!isMatchCompleted(match)) continue;
+
+      const pts = getMatchPoints(match.result);
+
+      if (wAcc) {
+        wAcc.points += pts.white;
+        wAcc.gamesPlayed += 1;
+        wAcc.colorBalance += 1;
+        wAcc.lastColor = 'W';
+        wAcc.opponentIds.push(match.blackId);
+        if (pts.white === 2) wAcc.wins += 1;
+        else if (pts.white === 1) wAcc.draws += 1;
+        else wAcc.losses += 1;
+
+        const prevH2H = wAcc.headToHead.get(match.blackId) ?? 0;
+        wAcc.headToHead.set(match.blackId, prevH2H + (pts.white - pts.black));
+
+        const isForfeit =
+          match.result === 'W_FORFEIT_WIN' ||
+          match.result === 'B_FORFEIT_WIN' ||
+          match.result === 'DOUBLE_FORFEIT';
+
+        wAcc.roundHistory.push({
+          roundNumber: round.number,
+          score: pts.white,
+          color: 'W',
+          outcome: isForfeit ? 'F' : pts.white === 2 ? 'W' : pts.white === 1 ? 'D' : 'L',
+        });
+        scoredThisRound.add(wAcc.player.id);
+      }
+
+      if (bAcc) {
+        bAcc.points += pts.black;
+        bAcc.gamesPlayed += 1;
+        bAcc.colorBalance -= 1;
+        bAcc.lastColor = 'B';
+        bAcc.opponentIds.push(match.whiteId);
+        if (pts.black === 2) bAcc.wins += 1;
+        else if (pts.black === 1) bAcc.draws += 1;
+        else bAcc.losses += 1;
+
+        const prevH2H = bAcc.headToHead.get(match.whiteId) ?? 0;
+        bAcc.headToHead.set(match.whiteId, prevH2H + (pts.black - pts.white));
+
+        const isForfeit =
+          match.result === 'W_FORFEIT_WIN' ||
+          match.result === 'B_FORFEIT_WIN' ||
+          match.result === 'DOUBLE_FORFEIT';
+
+        bAcc.roundHistory.push({
+          roundNumber: round.number,
+          score: pts.black,
+          color: 'B',
+          outcome: isForfeit ? 'F' : pts.black === 2 ? 'W' : pts.black === 1 ? 'D' : 'L',
+        });
+        scoredThisRound.add(bAcc.player.id);
+      }
+    }
+
+    // Add cumulative running total after this round for Progressive score
+    for (const acc of accMap.values()) {
+      if (scoredThisRound.has(acc.player.id)) {
+        acc.progressive += acc.points;
+      }
+    }
+  }
+
+  // Compute Buchholz (sum of actual opponents' current total points)
+  const rows: StandingRow[] = [];
+  for (const acc of accMap.values()) {
+    let buchholz = 0;
+    for (const oppId of acc.opponentIds) {
+      const opp = accMap.get(oppId);
+      if (opp) buchholz += opp.points;
+    }
+
+    rows.push({
+      rank: 0,
+      player: acc.player,
+      points: acc.points,
+      buchholz,
+      progressive: acc.progressive,
+      wins: acc.wins,
+      draws: acc.draws,
+      losses: acc.losses,
+      byes: acc.byes,
+      gamesPlayed: acc.gamesPlayed,
+      colorBalance: acc.colorBalance,
+      lastColor: acc.lastColor,
+      roundHistory: acc.roundHistory,
+    });
+  }
+
+  const overrideIndex = new Map<string, number>();
+  division.tiebreakOverrides.forEach((id, idx) => overrideIndex.set(id, idx));
+
+  rows.sort((a, b) => {
+    // 1. Total Points
+    if (b.points !== a.points) return b.points - a.points;
+    // 2. Buchholz (Opponent Score)
+    if (b.buchholz !== a.buchholz) return b.buchholz - a.buchholz;
+    // 3. Progressive Score
+    if (b.progressive !== a.progressive) return b.progressive - a.progressive;
+    // 4. Head-to-Head
+    const aAcc = accMap.get(a.player.id);
+    const h2h = aAcc?.headToHead.get(b.player.id) ?? 0;
+    if (h2h !== 0) return -h2h;
+    // 5. Wins
+    if (b.wins !== a.wins) return b.wins - a.wins;
+    // 6. Manual Tiebreak Override if set
+    const oA = overrideIndex.get(a.player.id);
+    const oB = overrideIndex.get(b.player.id);
+    if (oA !== undefined && oB !== undefined) return oA - oB;
+    if (oA !== undefined) return -1;
+    if (oB !== undefined) return 1;
+    // 7. Initial Seed
+    return a.player.seed - b.player.seed;
+  });
+
+  rows.forEach((r, i) => {
+    r.rank = i + 1;
+  });
+
+  return rows;
+}
+
+interface ColorHistory {
+  balance: number; // #W - #B
+  lastColor: 'W' | 'B' | null;
+  streak: number; // consecutive same color count
+  opponents: Set<string>;
+  hadBye: boolean;
+}
+
+function buildColorHistory(division: DivisionState): Map<string, ColorHistory> {
+  const map = new Map<string, ColorHistory>();
+  for (const p of division.players) {
+    map.set(p.id, {
+      balance: 0,
+      lastColor: null,
+      streak: 0,
+      opponents: new Set(),
+      hadBye: false,
+    });
+  }
+
+  for (const round of getPrelimRounds(division)) {
+    for (const m of round.matches) {
+      const w = map.get(m.whiteId);
+      if (!m.blackId || m.result === 'BYE') {
+        if (w) w.hadBye = true;
+        continue;
+      }
+      const b = map.get(m.blackId);
+      if (w) {
+        w.opponents.add(m.blackId);
+        w.balance += 1;
+        w.streak = w.lastColor === 'W' ? w.streak + 1 : 1;
+        w.lastColor = 'W';
+      }
+      if (b) {
+        b.opponents.add(m.whiteId);
+        b.balance -= 1;
+        b.streak = b.lastColor === 'B' ? b.streak + 1 : 1;
+        b.lastColor = 'B';
+      }
+    }
+  }
+
+  return map;
+}
+
+function assignColors(
+  p1: StandingRow,
+  p2: StandingRow,
+  histMap: Map<string, ColorHistory>
+): { white: StandingRow; black: StandingRow; colorPenalty: number } {
+  const h1 = histMap.get(p1.player.id)!;
+  const h2 = histMap.get(p2.player.id)!;
+
+  // Score how bad it is if p1 is White and p2 is Black
+  const penaltyFor = (wHist: ColorHistory, bHist: ColorHistory, wRank: number, bRank: number): number => {
+    let pen = 0;
+    const newWBal = wHist.balance + 1;
+    const newBBal = bHist.balance - 1;
+
+    // Prevent WWW or BBB streaks strongly
+    if (wHist.lastColor === 'W' && wHist.streak >= 2) pen += 5000;
+    if (bHist.lastColor === 'B' && bHist.streak >= 2) pen += 5000;
+
+    // Prefer alternating from last round
+    if (wHist.lastColor === 'W') pen += 120;
+    if (bHist.lastColor === 'B') pen += 120;
+
+    // Prefer keeping |balance| <= 1
+    pen += Math.abs(newWBal) * 80 + Math.abs(newBBal) * 80;
+
+    // Slight tiebreak: higher ranked player gets White on odd rounds if totally equal
+    if (wRank > bRank) pen += 2;
+    return pen;
+  };
+
+  const p1WhitePen = penaltyFor(h1, h2, p1.rank, p2.rank);
+  const p2WhitePen = penaltyFor(h2, h1, p2.rank, p1.rank);
+
+  if (p1WhitePen <= p2WhitePen) {
+    return { white: p1, black: p2, colorPenalty: p1WhitePen };
+  }
+  return { white: p2, black: p1, colorPenalty: p2WhitePen };
+}
+
+function pairSwissPlayers(
+  activeRows: StandingRow[],
+  histMap: Map<string, ColorHistory>
+): Array<{ white: StandingRow; black: StandingRow }> {
+  const n = activeRows.length;
+  if (n < 2) return [];
+
+  // For Round 1 (everyone has 0 points and 0 games), use classic Dutch top-half vs bottom-half pairing
+  const allZeroGames = activeRows.every((r) => r.gamesPlayed === 0 && r.byes === 0);
+  if (allZeroGames) {
+    const half = Math.floor(n / 2);
+    const pairs: Array<{ white: StandingRow; black: StandingRow }> = [];
+    for (let i = 0; i < half; i++) {
+      const top = activeRows[i];
+      const bot = activeRows[i + half];
+      // Alternate colors down the boards: board 1 top=W, board 2 top=B, etc.
+      if (i % 2 === 0) {
+        pairs.push({ white: top, black: bot });
+      } else {
+        pairs.push({ white: bot, black: top });
+      }
+    }
+    return pairs;
+  }
+
+  // Exact minimum-penalty backtracking for up to ~32 players with greedy-guided ordering
+  const used = new Array<boolean>(n).fill(false);
+  let bestCost = Number.POSITIVE_INFINITY;
+  let bestPairs: Array<[number, number]> = [];
+  const currentPairs: Array<[number, number]> = [];
+
+  const pairCost = (i: number, j: number): number => {
+    const a = activeRows[i];
+    const b = activeRows[j];
+    const hA = histMap.get(a.player.id)!;
+    const repeatPenalty = hA.opponents.has(b.player.id) ? 1_000_000 : 0;
+    const scoreDiff = Math.abs(a.points - b.points);
+    const scorePenalty = scoreDiff * scoreDiff * 1000;
+    // Within same score group, prefer pairing top-half against bottom-half (Dutch-like distance)
+    const rankGapPenalty = Math.abs(j - i) * 3;
+    const { colorPenalty } = assignColors(a, b, histMap);
+    return repeatPenalty + scorePenalty + rankGapPenalty + colorPenalty * 0.5;
+  };
+
+  let nodesVisited = 0;
+  const MAX_NODES = 80000;
+
+  const backtrack = (firstUnused: number, accCost: number) => {
+    if (accCost >= bestCost || nodesVisited > MAX_NODES) return;
+    nodesVisited++;
+
+    let i = firstUnused;
+    while (i < n && used[i]) i++;
+    if (i >= n) {
+      bestCost = accCost;
+      bestPairs = [...currentPairs];
+      return;
+    }
+
+    used[i] = true;
+    const candidates: Array<{ j: number; cost: number }> = [];
+    for (let j = i + 1; j < n; j++) {
+      if (!used[j]) {
+        candidates.push({ j, cost: pairCost(i, j) });
+      }
+    }
+    candidates.sort((a, b) => a.cost - b.cost);
+
+    // Branch on top candidates to keep search instant even for 32 players
+    const branchLimit = n > 16 ? 4 : candidates.length;
+    for (let c = 0; c < Math.min(branchLimit, candidates.length); c++) {
+      const { j, cost } = candidates[c];
+      if (accCost + cost >= bestCost) break;
+      used[j] = true;
+      currentPairs.push([i, j]);
+      backtrack(i + 1, accCost + cost);
+      currentPairs.pop();
+      used[j] = false;
+    }
+
+    used[i] = false;
+  };
+
+  backtrack(0, 0);
+
+  // Order boards by highest combined points, then highest top-player rank
+  const resolved = bestPairs.map(([i, j]) => {
+    const a = activeRows[i];
+    const b = activeRows[j];
+    const { white, black } = assignColors(a, b, histMap);
+    const topPoints = Math.max(a.points, b.points);
+    const sumPoints = a.points + b.points;
+    const bestRank = Math.min(a.rank, b.rank);
+    return { white, black, topPoints, sumPoints, bestRank };
+  });
+
+  resolved.sort((x, y) => {
+    if (y.topPoints !== x.topPoints) return y.topPoints - x.topPoints;
+    if (y.sumPoints !== x.sumPoints) return y.sumPoints - x.sumPoints;
+    return x.bestRank - y.bestRank;
+  });
+
+  return resolved.map(({ white, black }) => ({ white, black }));
+}
+
+function generateRoundRobinRound(
+  division: DivisionState,
+  roundNumber: number
+): Round | null {
+  const active = division.players
+    .filter(isPlayerActive)
+    .sort((a, b) => a.seed - b.seed);
+  if (active.length < 2) return null;
+
+  const list: Array<Player | null> = [...active];
+  if (list.length % 2 === 1) {
+    list.push(null); // null represents BYE
+  }
+
+  const m = list.length;
+  const totalRounds = m - 1;
+  const rIdx = (roundNumber - 1) % totalRounds;
+
+  // Berger / Circle rotation
+  const rotated = [list[0], ...list.slice(1)];
+  for (let step = 0; step < rIdx; step++) {
+    const last = rotated.pop()!;
+    rotated.splice(1, 0, last);
+  }
+
+  const matches: Match[] = [];
+  let boardNum = 1;
+  let byePlayer: Player | null = null;
+
+  for (let i = 0; i < m / 2; i++) {
+    const p1 = rotated[i];
+    const p2 = rotated[m - 1 - i];
+    if (!p1 && !p2) continue;
+    if (!p1 || !p2) {
+      byePlayer = p1 ?? p2;
+      continue;
+    }
+
+    const swap = (rIdx + i) % 2 === 1;
+    const white = swap ? p2 : p1;
+    const black = swap ? p1 : p2;
+
+    matches.push({
+      id: `${division.id}-r${roundNumber}-b${boardNum}`,
+      boardNumber: boardNum,
+      boardLabel: `${division.boardPrefix}${boardNum}`,
+      roomIndex: 0,
+      roomName: division.rooms[0],
+      whiteId: white.id,
+      blackId: black.id,
+      result: 'PENDING',
+      stage: 'PRELIM',
+    });
+    boardNum++;
+  }
+
+  if (byePlayer) {
+    matches.push({
+      id: `${division.id}-r${roundNumber}-b${boardNum}`,
+      boardNumber: boardNum,
+      boardLabel: `${division.boardPrefix}${boardNum}`,
+      roomIndex: 1,
+      roomName: division.rooms[1],
+      whiteId: byePlayer.id,
+      blackId: null,
+      result: 'BYE',
+      stage: 'PRELIM',
+      lastResultAt: Date.now(),
+    });
+  }
+
+  return {
+    id: `${division.id}-r${roundNumber}`,
+    number: roundNumber,
+    name: `Round ${roundNumber}`,
+    stage: 'PRELIM',
+    matches: assignRoomsToMatches(matches, division.rooms),
+    createdAt: Date.now(),
+  };
+}
+
+export function generateNextPrelimRound(division: DivisionState): Round | null {
+  const prelims = getPrelimRounds(division);
+  const nextNumber = prelims.length + 1;
+
+  if (division.format === 'round-robin') {
+    return generateRoundRobinRound(division, nextNumber);
+  }
+
+  const standings = computeStandings(division);
+  const activeRows = standings.filter((r) => isPlayerActive(r.player));
+  if (activeRows.length < 2) return null;
+
+  const histMap = buildColorHistory(division);
+  let byeRow: StandingRow | null = null;
+  let pairable = [...activeRows];
+
+  if (pairable.length % 2 === 1) {
+    // Lowest-ranked active player who has not yet had a BYE
+    let byeIdx = -1;
+    for (let i = pairable.length - 1; i >= 0; i--) {
+      const h = histMap.get(pairable[i].player.id);
+      if (!h?.hadBye) {
+        byeIdx = i;
+        break;
+      }
+    }
+    if (byeIdx === -1) byeIdx = pairable.length - 1;
+    byeRow = pairable.splice(byeIdx, 1)[0];
+  }
+
+  const pairs = pairSwissPlayers(pairable, histMap);
+  const matches: Match[] = pairs.map((pair, idx) => ({
+    id: `${division.id}-r${nextNumber}-b${idx + 1}`,
+    boardNumber: idx + 1,
+    boardLabel: `${division.boardPrefix}${idx + 1}`,
+    roomIndex: 0,
+    roomName: division.rooms[0],
+    whiteId: pair.white.player.id,
+    blackId: pair.black.player.id,
+    result: 'PENDING',
+    stage: 'PRELIM',
+  }));
+
+  if (byeRow) {
+    const bNum = matches.length + 1;
+    matches.push({
+      id: `${division.id}-r${nextNumber}-b${bNum}`,
+      boardNumber: bNum,
+      boardLabel: `${division.boardPrefix}${bNum}`,
+      roomIndex: 1,
+      roomName: division.rooms[1],
+      whiteId: byeRow.player.id,
+      blackId: null,
+      result: 'BYE',
+      stage: 'PRELIM',
+      lastResultAt: Date.now(),
+    });
+  }
+
+  return {
+    id: `${division.id}-r${nextNumber}`,
+    number: nextNumber,
+    name: `Round ${nextNumber}`,
+    stage: 'PRELIM',
+    matches: assignRoomsToMatches(matches, division.rooms),
+    createdAt: Date.now(),
+  };
+}
+
+function buildSeedBracketOrder(size: number): number[] {
+  let order = [1, 2];
+  while (order.length < size) {
+    const nextSize = order.length * 2;
+    const expanded: number[] = [];
+    for (const seed of order) {
+      expanded.push(seed, nextSize + 1 - seed);
+    }
+    order = expanded;
+  }
+  return order;
+}
+
+function getKnockoutRoundMeta(bracketSize: number): { name: string; stage: Round['stage']; slotPrefix: string } {
+  if (bracketSize <= 2) return { name: 'Championship Final', stage: 'FINAL', slotPrefix: 'FINAL' };
+  if (bracketSize === 4) return { name: 'Semifinals', stage: 'SEMIFINAL', slotPrefix: 'SF' };
+  if (bracketSize === 8) return { name: 'Quarterfinals', stage: 'KNOCKOUT', slotPrefix: 'QF' };
+  return { name: `Round of ${bracketSize}`, stage: 'KNOCKOUT', slotPrefix: `R${bracketSize}-` };
+}
+
+export function generateInitialKnockoutRound(division: DivisionState): Round | null {
+  const standings = computeStandings(division).filter((r) =>
+    division.checkInDay2Finalized ? isPresentBothDays(r.player) : isPlayerActive(r.player)
+  );
+  if (standings.length < 2) return null;
+
+  const breakSize = getTargetBreakSize(division);
+  if (breakSize < 2) return null;
+
+  const roundNum = division.rounds.length + 1;
+  const { name, stage, slotPrefix } = getKnockoutRoundMeta(breakSize);
+  const seedOrder = buildSeedBracketOrder(breakSize);
+  const matches: Match[] = [];
+
+  for (let i = 0; i < seedOrder.length; i += 2) {
+    const seedA = seedOrder[i];
+    const seedB = seedOrder[i + 1];
+    const playerA = standings[seedA - 1];
+    const playerB = standings[seedB - 1];
+    if (!playerA || !playerB) continue;
+
+    const boardNum = matches.length + 1;
+    const slot = breakSize <= 2 ? 'FINAL' : `${slotPrefix}${boardNum}`;
+    matches.push({
+      id: `${division.id}-ko-${slot.toLowerCase()}`,
+      boardNumber: boardNum,
+      boardLabel: `${division.boardPrefix}${boardNum}`,
+      roomIndex: 0,
+      roomName: division.rooms[0],
+      whiteId: playerA.player.id,
+      blackId: playerB.player.id,
+      whiteSeed: seedA,
+      blackSeed: seedB,
+      result: 'PENDING',
+      stage,
+      knockoutRoundSize: breakSize,
+      knockoutSlot: slot,
+    });
+  }
+
+  return {
+    id: `${division.id}-ko-${breakSize}`,
+    number: roundNum,
+    name,
+    stage,
+    matches: assignRoomsToMatches(matches, division.rooms),
+    createdAt: Date.now(),
+  };
+}
+
+export function generateSemifinalRound(division: DivisionState): Round | null {
+  return generateInitialKnockoutRound({ ...division, breakSize: Math.min(4, division.players.filter(isPlayerActive).length >= 4 ? 4 : 2) });
+}
+
+export function resolveMatchWinnerLoser(
+  match: Match
+): { winnerId: string | null; winnerSeed?: number; loserId: string | null; loserSeed?: number } {
+  if (match.result === 'BYE' || !match.blackId) {
+    return {
+      winnerId: match.whiteId,
+      winnerSeed: match.whiteSeed,
+      loserId: null,
+    };
+  }
+  if (match.result === 'W_WIN' || match.result === 'W_TB' || match.result === 'W_FORFEIT_WIN') {
+    return {
+      winnerId: match.whiteId,
+      winnerSeed: match.whiteSeed,
+      loserId: match.blackId,
+      loserSeed: match.blackSeed,
+    };
+  }
+  if (match.result === 'B_WIN' || match.result === 'B_TB' || match.result === 'B_FORFEIT_WIN') {
+    return {
+      winnerId: match.blackId,
+      winnerSeed: match.blackSeed,
+      loserId: match.whiteId,
+      loserSeed: match.whiteSeed,
+    };
+  }
+  return { winnerId: null, loserId: null };
+}
+
+export function generateNextKnockoutRound(division: DivisionState): Round | null {
+  const koRounds = getKnockoutRounds(division);
+  if (koRounds.length === 0) {
+    return generateInitialKnockoutRound(division);
+  }
+  const latest = koRounds[koRounds.length - 1];
+  if (!isRoundCompleted(latest) || latest.stage === 'FINAL') return null;
+
+  if (latest.stage === 'SEMIFINAL') {
+    return generateFinalRound(division);
+  }
+
+  // Advance winners of KNOCKOUT (e.g. R16 -> QF -> SF)
+  const winners = latest.matches.map(resolveMatchWinnerLoser);
+  if (winners.some((w) => !w.winnerId)) return null;
+
+  const nextBracketSize = latest.matches.length; // e.g. 4 matches in QF -> 4 players in SF
+  const { name, stage, slotPrefix } = getKnockoutRoundMeta(nextBracketSize);
+  const roundNum = division.rounds.length + 1;
+  const matches: Match[] = [];
+
+  for (let i = 0; i < winners.length; i += 2) {
+    const w1 = winners[i];
+    const w2 = winners[i + 1];
+    if (!w1?.winnerId || !w2?.winnerId) continue;
+    const boardNum = matches.length + 1;
+    const slot = nextBracketSize <= 2 ? 'FINAL' : `${slotPrefix}${boardNum}`;
+    matches.push({
+      id: `${division.id}-ko-${slot.toLowerCase()}`,
+      boardNumber: boardNum,
+      boardLabel: `${division.boardPrefix}${boardNum}`,
+      roomIndex: 0,
+      roomName: division.rooms[0],
+      whiteId: w1.winnerId,
+      blackId: w2.winnerId,
+      whiteSeed: w1.winnerSeed,
+      blackSeed: w2.winnerSeed,
+      result: 'PENDING',
+      stage,
+      knockoutRoundSize: nextBracketSize,
+      knockoutSlot: slot,
+    });
+  }
+
+  return {
+    id: `${division.id}-ko-${nextBracketSize}`,
+    number: roundNum,
+    name,
+    stage,
+    matches: assignRoomsToMatches(matches, division.rooms),
+    createdAt: Date.now(),
+  };
+}
+
+export function generateFinalRound(division: DivisionState): Round | null {
+  const sfRound = division.rounds.find((r) => r.stage === 'SEMIFINAL');
+  if (!sfRound || !isRoundCompleted(sfRound)) return null;
+
+  const sf1 = sfRound.matches.find((m) => m.knockoutSlot === 'SF1');
+  const sf2 = sfRound.matches.find((m) => m.knockoutSlot === 'SF2');
+  if (!sf1 || !sf2) return null;
+
+  const r1 = resolveMatchWinnerLoser(sf1);
+  const r2 = resolveMatchWinnerLoser(sf2);
+  if (!r1.winnerId || !r2.winnerId) return null;
+
+  const roundNum = division.rounds.length + 1;
+  const matches: Match[] = [
+    {
+      id: `${division.id}-ko-final`,
+      boardNumber: 1,
+      boardLabel: `${division.boardPrefix}1`,
+      roomIndex: 0,
+      roomName: division.rooms[0],
+      whiteId: r1.winnerId,
+      blackId: r2.winnerId,
+      whiteSeed: r1.winnerSeed,
+      blackSeed: r2.winnerSeed,
+      result: 'PENDING',
+      stage: 'FINAL',
+      knockoutRoundSize: 2,
+      knockoutSlot: 'FINAL',
+    },
+  ];
+
+  if (r1.loserId && r2.loserId) {
+    matches.push({
+      id: `${division.id}-ko-third`,
+      boardNumber: 2,
+      boardLabel: `${division.boardPrefix}2`,
+      roomIndex: 1,
+      roomName: division.rooms[1],
+      whiteId: r1.loserId,
+      blackId: r2.loserId,
+      whiteSeed: r1.loserSeed,
+      blackSeed: r2.loserSeed,
+      result: 'PENDING',
+      stage: 'FINAL',
+      knockoutRoundSize: 2,
+      knockoutSlot: 'THIRD_PLACE',
+    });
+  }
+
+  return {
+    id: `${division.id}-final`,
+    number: roundNum,
+    name: 'Championship & 3rd Place',
+    stage: 'FINAL',
+    matches: assignRoomsToMatches(matches, division.rooms),
+    createdAt: Date.now(),
+  };
+}
+
+export function computePodium(division: DivisionState): PodiumSlots {
+  const playerMap = new Map(division.players.map((p) => [p.id, p]));
+  const finalRound = division.rounds.find((r) => r.stage === 'FINAL');
+  if (!finalRound) {
+    return { first: null, second: null, third: null, fourth: null, complete: false };
+  }
+
+  const finalMatch = finalRound.matches.find((m) => m.knockoutSlot === 'FINAL');
+  const thirdMatch = finalRound.matches.find((m) => m.knockoutSlot === 'THIRD_PLACE');
+
+  const fRes = finalMatch ? resolveMatchWinnerLoser(finalMatch) : { winnerId: null, loserId: null };
+  const tRes = thirdMatch ? resolveMatchWinnerLoser(thirdMatch) : { winnerId: null, loserId: null };
+
+  const first = fRes.winnerId ? playerMap.get(fRes.winnerId) ?? null : null;
+  const second = fRes.loserId ? playerMap.get(fRes.loserId) ?? null : null;
+  const third = tRes.winnerId ? playerMap.get(tRes.winnerId) ?? null : null;
+  const fourth = tRes.loserId ? playerMap.get(tRes.loserId) ?? null : null;
+
+  return {
+    first,
+    second,
+    third,
+    fourth,
+    complete: Boolean(first && second && (!thirdMatch || third)),
+  };
+}
+
+export function applyMatchResultWithRules(
+  division: DivisionState,
+  roundId: string,
+  matchId: string,
+  result: MatchResult
+): DivisionState {
+  const targetRound = division.rounds.find((r) => r.id === roundId);
+  if (!targetRound) return division;
+
+  const targetMatch = targetRound.matches.find((m) => m.id === matchId);
+  if (!targetMatch) return division;
+
+  const now = Date.now();
+  const updatedRounds = division.rounds.map((r) => {
+    if (r.id !== roundId) return r;
+    return {
+      ...r,
+      matches: r.matches.map((m) =>
+        m.id === matchId
+          ? {
+              ...m,
+              result,
+              lastResultAt: result === 'PENDING' ? undefined : now,
+            }
+          : m
+      ),
+    };
+  });
+
+  let updatedPlayers = division.players;
+
+  // Proposal §6: Round 1 late forfeit automatically removes forfeiting player from subsequent pairings
+  if (targetRound.stage === 'PRELIM' && targetRound.number === 1) {
+    const forfeitedIds = new Set<string>();
+    if (result === 'W_FORFEIT_WIN' && targetMatch.blackId) {
+      forfeitedIds.add(targetMatch.blackId);
+    } else if (result === 'B_FORFEIT_WIN') {
+      forfeitedIds.add(targetMatch.whiteId);
+    } else if (result === 'DOUBLE_FORFEIT') {
+      forfeitedIds.add(targetMatch.whiteId);
+      if (targetMatch.blackId) forfeitedIds.add(targetMatch.blackId);
+    }
+
+    if (forfeitedIds.size > 0) {
+      updatedPlayers = division.players.map((p) =>
+        forfeitedIds.has(p.id)
+          ? { ...p, withdrawn: true, withdrawReason: 'R1 Late Forfeit' }
+          : p
+      );
+    }
+  }
+
+  return {
+    ...division,
+    players: updatedPlayers,
+    rounds: updatedRounds,
+  };
+}
+
+export function createEmptyDivision(id: DivisionId): DivisionState {
+  if (id === 'expert') {
+    return {
+      id: 'expert',
+      name: 'Expert Division',
+      zoneLabel: 'Zone A',
+      boardPrefix: 'A',
+      rooms: ['Room 1'],
+      format: 'swiss',
+      swissRoundCount: 4,
+      checkInFinalized: false,
+      checkInDay2Finalized: false,
+      breakSize: 0,
+      players: [],
+      rounds: [],
+      tiebreakOverrides: [],
+    };
+  }
+  return {
+    id: 'beginner',
+    name: 'Beginner Division',
+    zoneLabel: 'Zone B',
+    boardPrefix: 'B',
+    rooms: ['Room 2', 'Room 3'],
+    format: 'swiss',
+    swissRoundCount: 4,
+    checkInFinalized: false,
+    checkInDay2Finalized: false,
+    breakSize: 0,
+    players: [],
+    rounds: [],
+    tiebreakOverrides: [],
+  };
+}

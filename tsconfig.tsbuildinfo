@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/components/admin/adminconsole.tsx","./src/components/projector/projectorview.tsx","./src/lib/demodata.ts","./src/lib/engine.test.ts","./src/lib/engine.ts","./src/lib/sound.ts","./src/lib/sync.ts","./src/lib/usearenatimer.ts","./src/types/tournament.ts"],"version":"5.9.3"}

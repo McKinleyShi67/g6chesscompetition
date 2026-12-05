@@ -1,0 +1,198 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ExternalLink, Lock } from 'lucide-react';
+import type { TournamentState } from './types/tournament';
+import { createDemoPrelimTournament } from './lib/demoData';
+import {
+  CLIENT_ID,
+  createSyncBridge,
+  fetchAuthStatus,
+  fetchServerState,
+  loadLocalState,
+  loginArbiter,
+  saveLocalState,
+} from './lib/sync';
+import { AdminConsole } from './components/admin/AdminConsole';
+import { ProjectorView } from './components/projector/ProjectorView';
+
+function isProjectorRoute(): boolean {
+  const params = new URLSearchParams(window.location.search);
+  return params.get('view') === 'projector' || window.location.hash === '#projector';
+}
+
+function normalizeTournamentState(raw: TournamentState): TournamentState {
+  const normDiv = (div: TournamentState['divisions']['expert'], defaultRooms: string[]) => ({
+    ...div,
+    rooms: Array.isArray(div.rooms) && div.rooms.length > 0 ? div.rooms : defaultRooms,
+    checkInFinalized: div.checkInFinalized ?? false,
+    checkInDay2Finalized: div.checkInDay2Finalized ?? false,
+    breakSize: div.breakSize ?? 0,
+    players: (div.players ?? []).map((p) => ({
+      ...p,
+      checkedIn: p.checkedIn ?? false,
+      checkedInDay2: p.checkedInDay2 ?? false,
+    })),
+  });
+
+  return {
+    ...raw,
+    divisions: {
+      expert: normDiv(raw.divisions.expert, ['Room 1']),
+      beginner: normDiv(raw.divisions.beginner, ['Room 2', 'Room 3']),
+    },
+  };
+}
+
+export default function App() {
+  const projectorMode = useMemo(() => isProjectorRoute(), []);
+  const [state, setState] = useState<TournamentState>(() => {
+    const local = loadLocalState();
+    return local ? normalizeTournamentState(local) : createDemoPrelimTournament();
+  });
+  const [authChecked, setAuthChecked] = useState(projectorMode);
+  const [authProtected, setAuthProtected] = useState(false);
+  const [authorized, setAuthorized] = useState(projectorMode);
+  const [passcodeInput, setPasscodeInput] = useState('');
+  const [authError, setAuthError] = useState('');
+
+  const syncRef = useRef<ReturnType<typeof createSyncBridge> | null>(null);
+
+  useEffect(() => {
+    document.title = projectorMode
+      ? 'Projector — G6 Chess Championship'
+      : 'G6 Chess Championship — Arbiter Console';
+  }, [projectorMode]);
+
+  useEffect(() => {
+    if (projectorMode) return;
+    void fetchAuthStatus().then((status) => {
+      setAuthProtected(status.protected);
+      setAuthorized(status.authorized);
+      setAuthChecked(true);
+    });
+  }, [projectorMode]);
+
+  useEffect(() => {
+    let active = true;
+
+    const bridge = createSyncBridge(
+      (incoming) => {
+        if (!active) return;
+        const normalized = normalizeTournamentState(incoming);
+        setState((prev) => {
+          if (normalized.revision > prev.revision || normalized.updatedAt > prev.updatedAt) {
+            saveLocalState(normalized);
+            return normalized;
+          }
+          return prev;
+        });
+      },
+      () => {
+        if (active && !projectorMode) {
+          setAuthorized(false);
+        }
+      }
+    );
+    syncRef.current = bridge;
+
+    void fetchServerState().then((serverState) => {
+      if (!active || !serverState) return;
+      const normalized = normalizeTournamentState(serverState);
+      setState((prev) => {
+        if (normalized.revision > prev.revision || normalized.updatedAt > prev.updatedAt) {
+          saveLocalState(normalized);
+          return normalized;
+        }
+        return prev;
+      });
+    });
+
+    return () => {
+      active = false;
+      bridge.cleanup();
+    };
+  }, [projectorMode]);
+
+  const updateState = (updater: (prev: TournamentState) => TournamentState) => {
+    setState((prev) => {
+      const nextRaw = updater(prev);
+      const next: TournamentState = {
+        ...nextRaw,
+        revision: prev.revision + 1,
+        updatedAt: Date.now(),
+        lastClientId: CLIENT_ID,
+      };
+      syncRef.current?.publish(next);
+      return next;
+    });
+  };
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError('');
+    const ok = await loginArbiter(passcodeInput);
+    if (ok) {
+      setAuthorized(true);
+      setPasscodeInput('');
+    } else {
+      setAuthError('Incorrect arbiter passcode.');
+    }
+  };
+
+  if (projectorMode) {
+    return <ProjectorView state={state} onUpdateState={updateState} />;
+  }
+
+  if (!authChecked) {
+    return (
+      <div className="admin-shell" style={{ alignItems: 'center', justifyContent: 'center' }}>
+        <div style={{ fontSize: 13, color: '#6b7280' }}>Checking arbiter session…</div>
+      </div>
+    );
+  }
+
+  if (authProtected && !authorized) {
+    return (
+      <div
+        className="admin-shell"
+        style={{ alignItems: 'center', justifyContent: 'center', padding: 24 }}
+      >
+        <div className="panel" style={{ width: '100%', maxWidth: 400, padding: 24 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+            <Lock size={18} />
+            <h2 style={{ margin: 0, fontSize: 18 }}>Arbiter Console Locked</h2>
+          </div>
+          <p style={{ margin: '0 0 16px', fontSize: 13, color: '#4b5563' }}>
+            Enter the arbiter passcode to edit pairings and results, or open the public Projector View.
+          </p>
+          <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <input
+              type="password"
+              className="input"
+              placeholder="Arbiter Passcode"
+              value={passcodeInput}
+              onChange={(e) => setPasscodeInput(e.target.value)}
+              autoFocus
+            />
+            {authError && (
+              <div style={{ fontSize: 12, color: '#b91c1c', fontWeight: 600 }}>{authError}</div>
+            )}
+            <button type="submit" className="btn btn-primary">
+              Unlock Arbiter Console
+            </button>
+          </form>
+          <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid #e5e7eb' }}>
+            <a
+              href="/?view=projector"
+              className="btn"
+              style={{ width: '100%', textDecoration: 'none' }}
+            >
+              Open Public Projector View <ExternalLink size={14} />
+            </a>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return <AdminConsole state={state} onUpdateState={updateState} />;
+}

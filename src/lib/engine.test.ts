@@ -1,0 +1,310 @@
+import { describe, expect, it } from 'vitest';
+import type { DivisionState, Player } from '../types/tournament';
+import {
+  applyMatchResultWithRules,
+  computeBreakSize,
+  computePodium,
+  computeStandings,
+  createEmptyDivision,
+  finalizeCheckIn,
+  finalizeDay2CheckIn,
+  generateFinalRound,
+  generateInitialKnockoutRound,
+  generateNextKnockoutRound,
+  generateNextPrelimRound,
+  generateSemifinalRound,
+} from './engine';
+
+function makePlayers(count: number, division: 'expert' | 'beginner' = 'expert'): Player[] {
+  return Array.from({ length: count }, (_, i) => ({
+    id: `${division}-p${i + 1}`,
+    name: `Player ${i + 1}`,
+    classRoom: `6-${(i % 6) + 1}`,
+    division,
+    seed: i + 1,
+    checkedIn: true,
+    checkedInDay2: true,
+    withdrawn: false,
+  }));
+}
+
+describe('G6 Chess Tournament Engine', () => {
+  it('runs 4 Swiss rounds for 16 players with 2-1-0 scoring and zero repeat opponents', () => {
+    let div: DivisionState = {
+      ...createEmptyDivision('expert'),
+      players: makePlayers(16, 'expert'),
+    };
+
+    const seenPairs = new Set<string>();
+
+    for (let r = 1; r <= 4; r++) {
+      const round = generateNextPrelimRound(div);
+      expect(round).not.toBeNull();
+      expect(round!.matches).toHaveLength(8);
+      div = { ...div, rounds: [...div.rounds, round!] };
+
+      for (const m of round!.matches) {
+        expect(m.blackId).not.toBeNull();
+        const key = [m.whiteId, m.blackId!].sort().join('::');
+        expect(seenPairs.has(key)).toBe(false);
+        seenPairs.add(key);
+
+        // Alternate outcomes deterministically
+        const res = m.boardNumber % 3 === 0 ? 'DRAW' : m.boardNumber % 2 === 0 ? 'B_WIN' : 'W_WIN';
+        div = applyMatchResultWithRules(div, round!.id, m.id, res);
+      }
+    }
+
+    const standings = computeStandings(div);
+    expect(standings).toHaveLength(16);
+    // Total points across 32 games * 2 pts/game = 64
+    const totalPts = standings.reduce((sum, s) => sum + s.points, 0);
+    expect(totalPts).toBe(64);
+
+    // Ensure Buchholz and Progressive are computed and sorted descending
+    for (let i = 0; i < standings.length - 1; i++) {
+      const a = standings[i];
+      const b = standings[i + 1];
+      if (a.points === b.points && a.buchholz === b.buchholz) {
+        expect(a.progressive).toBeGreaterThanOrEqual(b.progressive);
+      } else if (a.points === b.points) {
+        expect(a.buchholz).toBeGreaterThanOrEqual(b.buchholz);
+      } else {
+        expect(a.points).toBeGreaterThan(b.points);
+      }
+    }
+  });
+
+  it('awards +2 BYE to lowest-ranked player without repeat byes on odd player counts', () => {
+    let div: DivisionState = {
+      ...createEmptyDivision('beginner'),
+      players: makePlayers(13, 'beginner'),
+    };
+
+    const byeRecipients: string[] = [];
+
+    for (let r = 1; r <= 4; r++) {
+      const round = generateNextPrelimRound(div)!;
+      expect(round.matches).toHaveLength(7); // 6 boards + 1 BYE
+      const byeMatch = round.matches.find((m) => m.blackId === null);
+      expect(byeMatch).toBeDefined();
+      expect(byeMatch!.result).toBe('BYE');
+      expect(byeRecipients).not.toContain(byeMatch!.whiteId);
+      byeRecipients.push(byeMatch!.whiteId);
+
+      div = { ...div, rounds: [...div.rounds, round] };
+      for (const m of round.matches) {
+        if (m.blackId) {
+          div = applyMatchResultWithRules(div, round.id, m.id, 'W_WIN');
+        }
+      }
+    }
+
+    expect(new Set(byeRecipients).size).toBe(4);
+  });
+
+  it('auto-withdraws Round 1 forfeiting players from Round 2 pairings (Proposal §6)', () => {
+    let div: DivisionState = {
+      ...createEmptyDivision('expert'),
+      players: makePlayers(8, 'expert'),
+    };
+
+    const r1 = generateNextPrelimRound(div)!;
+    div = { ...div, rounds: [r1] };
+
+    const forfeitedPlayerId = r1.matches[0].blackId!;
+    div = applyMatchResultWithRules(div, r1.id, r1.matches[0].id, 'W_FORFEIT_WIN');
+    for (let i = 1; i < r1.matches.length; i++) {
+      div = applyMatchResultWithRules(div, r1.id, r1.matches[i].id, 'W_WIN');
+    }
+
+    const withdrawnPlayer = div.players.find((p) => p.id === forfeitedPlayerId)!;
+    expect(withdrawnPlayer.withdrawn).toBe(true);
+
+    const r2 = generateNextPrelimRound(div)!;
+    const allIdsInR2 = r2.matches.flatMap((m) => [m.whiteId, m.blackId].filter(Boolean));
+    expect(allIdsInR2).not.toContain(forfeitedPlayerId);
+  });
+
+  it('supports Single Round-Robin for small divisions (<12 players)', () => {
+    let div: DivisionState = {
+      ...createEmptyDivision('beginner'),
+      format: 'round-robin',
+      players: makePlayers(6, 'beginner'),
+    };
+
+    const paired = new Set<string>();
+    for (let r = 1; r <= 5; r++) {
+      const round = generateNextPrelimRound(div)!;
+      expect(round.matches).toHaveLength(3);
+      div = { ...div, rounds: [...div.rounds, round] };
+      for (const m of round.matches) {
+        const key = [m.whiteId, m.blackId!].sort().join('::');
+        expect(paired.has(key)).toBe(false);
+        paired.add(key);
+        div = applyMatchResultWithRules(div, round.id, m.id, 'DRAW');
+      }
+    }
+    expect(paired.size).toBe(15); // 6 choose 2
+  });
+
+  it('advances Top 4 to Semifinals (#1v#4, #2v#3), supports 3m Blitz TB, and populates Podium', () => {
+    let div: DivisionState = {
+      ...createEmptyDivision('expert'),
+      players: makePlayers(12, 'expert'),
+    };
+
+    for (let r = 1; r <= 4; r++) {
+      const round = generateNextPrelimRound(div)!;
+      div = { ...div, rounds: [...div.rounds, round] };
+      for (const m of round.matches) {
+        div = applyMatchResultWithRules(div, round.id, m.id, 'W_WIN');
+      }
+    }
+
+    const standings = computeStandings(div);
+    const sf = generateSemifinalRound(div)!;
+    expect(sf.matches).toHaveLength(2);
+    expect(sf.matches[0].whiteId).toBe(standings[0].player.id);
+    expect(sf.matches[0].blackId).toBe(standings[3].player.id);
+    expect(sf.matches[1].whiteId).toBe(standings[1].player.id);
+    expect(sf.matches[1].blackId).toBe(standings[2].player.id);
+
+    div = { ...div, rounds: [...div.rounds, sf] };
+    div = applyMatchResultWithRules(div, sf.id, sf.matches[0].id, 'W_WIN');
+    div = applyMatchResultWithRules(div, sf.id, sf.matches[1].id, 'B_TB'); // #3 upsets #2 in 3m blitz
+
+    const fin = generateFinalRound(div)!;
+    expect(fin.matches).toHaveLength(2);
+    // Final: #1 vs #3
+    expect(fin.matches[0].whiteId).toBe(standings[0].player.id);
+    expect(fin.matches[0].blackId).toBe(standings[2].player.id);
+    // 3rd Place: #4 vs #2
+    expect(fin.matches[1].whiteId).toBe(standings[3].player.id);
+    expect(fin.matches[1].blackId).toBe(standings[1].player.id);
+
+    div = { ...div, rounds: [...div.rounds, fin] };
+    div = applyMatchResultWithRules(div, fin.id, fin.matches[0].id, 'W_TB');
+    div = applyMatchResultWithRules(div, fin.id, fin.matches[1].id, 'B_WIN');
+
+    const podium = computePodium(div);
+    expect(podium.complete).toBe(true);
+    expect(podium.first?.id).toBe(standings[0].player.id);
+    expect(podium.second?.id).toBe(standings[2].player.id);
+    expect(podium.third?.id).toBe(standings[1].player.id);
+    expect(podium.fourth?.id).toBe(standings[3].player.id);
+  });
+
+  it('computes ~35% power-of-2 break size, splits matches into 2 rooms, and runs QF -> SF -> Final for 24 checked-in players', () => {
+    expect(computeBreakSize(6)).toBe(2);
+    expect(computeBreakSize(12)).toBe(4);
+    expect(computeBreakSize(16)).toBe(4);
+    expect(computeBreakSize(20)).toBe(8);
+    expect(computeBreakSize(24)).toBe(8);
+    expect(computeBreakSize(48)).toBe(16);
+
+    const players = makePlayers(26, 'expert').map((p, idx) => ({
+      ...p,
+      checkedIn: idx < 24, // 24 checked in, 2 absent
+    }));
+
+    let div: DivisionState = finalizeCheckIn({
+      ...createEmptyDivision('expert'),
+      players,
+    });
+
+    expect(div.breakSize).toBe(8);
+    expect(div.players.filter((p) => !p.withdrawn)).toHaveLength(24);
+
+    for (let r = 1; r <= 4; r++) {
+      const round = generateNextPrelimRound(div)!;
+      expect(round.matches).toHaveLength(12);
+      // Expert is in 1 room (Room 1)
+      expect(round.matches.every((m) => m.roomName === 'Room 1')).toBe(true);
+      div = { ...div, rounds: [...div.rounds, round] };
+      for (const m of round.matches) {
+        div = applyMatchResultWithRules(div, round.id, m.id, 'W_WIN');
+      }
+    }
+
+    // Beginner splits evenly into Room 2 & Room 3
+    const bDiv = finalizeCheckIn({
+      ...createEmptyDivision('beginner'),
+      players: makePlayers(16, 'beginner'),
+    });
+    const bR1 = generateNextPrelimRound(bDiv)!;
+    expect(bR1.matches.filter((m) => m.roomName === 'Room 2')).toHaveLength(4);
+    expect(bR1.matches.filter((m) => m.roomName === 'Room 3')).toHaveLength(4);
+
+    const qf = generateInitialKnockoutRound(div)!;
+    expect(qf.stage).toBe('KNOCKOUT');
+    expect(qf.name).toBe('Quarterfinals');
+    expect(qf.matches).toHaveLength(4);
+    div = { ...div, rounds: [...div.rounds, qf] };
+    for (const m of qf.matches) {
+      div = applyMatchResultWithRules(div, qf.id, m.id, 'W_WIN');
+    }
+
+    const sf = generateNextKnockoutRound(div)!;
+    expect(sf.stage).toBe('SEMIFINAL');
+    expect(sf.matches).toHaveLength(2);
+    div = { ...div, rounds: [...div.rounds, sf] };
+    for (const m of sf.matches) {
+      div = applyMatchResultWithRules(div, sf.id, m.id, 'W_WIN');
+    }
+
+    const fin = generateNextKnockoutRound(div)!;
+    expect(fin.stage).toBe('FINAL');
+    expect(fin.matches).toHaveLength(2);
+  });
+
+  it('requires Day 2 check-in before Round 3 and only breaks players present both days', () => {
+    const players = makePlayers(16, 'beginner');
+    let div: DivisionState = finalizeCheckIn({
+      ...createEmptyDivision('beginner'),
+      players,
+    });
+
+    // Day 1: Rounds 1 & 2
+    for (let r = 1; r <= 2; r++) {
+      const round = generateNextPrelimRound(div)!;
+      div = { ...div, rounds: [...div.rounds, round] };
+      for (const m of round.matches) {
+        div = applyMatchResultWithRules(div, round.id, m.id, 'W_WIN');
+      }
+    }
+
+    // Day 2 check-in: 4 players absent on Day 2 (including top seed p1)
+    div = {
+      ...div,
+      players: div.players.map((p) =>
+        ['beginner-p1', 'beginner-p2', 'beginner-p3', 'beginner-p4'].includes(p.id)
+          ? { ...p, checkedInDay2: false }
+          : { ...p, checkedInDay2: true }
+      ),
+    };
+    div = finalizeDay2CheckIn(div);
+
+    expect(div.checkInDay2Finalized).toBe(true);
+    // 12 players present both days -> ~35% power of 2 is 4
+    expect(div.breakSize).toBe(4);
+    expect(div.players.filter((p) => !p.withdrawn)).toHaveLength(12);
+
+    // Day 2: Rounds 3 & 4 only pair the 12 players present both days (6 boards)
+    for (let r = 3; r <= 4; r++) {
+      const round = generateNextPrelimRound(div)!;
+      expect(round.matches).toHaveLength(6);
+      div = { ...div, rounds: [...div.rounds, round] };
+      for (const m of round.matches) {
+        div = applyMatchResultWithRules(div, round.id, m.id, 'W_WIN');
+      }
+    }
+
+    const ko = generateInitialKnockoutRound(div)!;
+    const koPlayerIds = ko.matches.flatMap((m) => [m.whiteId, m.blackId]);
+    expect(koPlayerIds).not.toContain('beginner-p1');
+    expect(koPlayerIds).not.toContain('beginner-p2');
+    expect(koPlayerIds).not.toContain('beginner-p3');
+    expect(koPlayerIds).not.toContain('beginner-p4');
+  });
+});
