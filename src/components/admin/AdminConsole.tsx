@@ -27,6 +27,7 @@ import {
   balanceRoomsAcrossDivisions,
   computeBreakSize,
   computeStandings,
+  finalizeBothRound1CheckIn,
   finalizeRoundCheckIn,
   generateNextKnockoutRound,
   generateNextPrelimRound,
@@ -47,6 +48,8 @@ import {
 interface AdminConsoleProps {
   state: TournamentState;
   onUpdateState: (updater: (prev: TournamentState) => TournamentState) => void;
+  selectedRoom: 'Room 1' | 'Room 2';
+  onSwitchRoom: () => void;
 }
 
 type AdminTab = 'players' | 'checkin' | 'pairings' | 'standings';
@@ -61,14 +64,19 @@ const PROJECTOR_MODES: Array<{ id: ProjectorMode; label: string }> = [
   { id: 'AUTO_CYCLE', label: 'Auto-Cycle' },
 ];
 
-export function AdminConsole({ state, onUpdateState }: AdminConsoleProps) {
+export function AdminConsole({
+  state,
+  onUpdateState,
+  selectedRoom,
+  onSwitchRoom,
+}: AdminConsoleProps) {
   const [tab, setTab] = useState<AdminTab>(() =>
     state.divisions.expert.rounds.length === 0 && state.divisions.beginner.rounds.length === 0
       ? 'checkin'
       : 'pairings'
   );
   const [divFilter, setDivFilter] = useState<'both' | DivisionId>('both');
-  const [roomFilter, setRoomFilter] = useState<string>('all');
+  const [roomFilter, setRoomFilter] = useState<string>(selectedRoom);
   const [searchQuery, setSearchQuery] = useState('');
   const [checkInSearch, setCheckInSearch] = useState('');
   const [checkInRound, setCheckInRound] = useState<1 | 2 | 3 | 4>(1);
@@ -216,8 +224,10 @@ export function AdminConsole({ state, onUpdateState }: AdminConsoleProps) {
             roundCheckIn: { ...(p.roundCheckIn ?? {}), 1: checkedIn },
           };
         }
-        // Round 1 absentees never appear / never get checked in for R2-R4
+        // Round 1 absentees never appear / never get checked in for R2-R4, and only check in players in this room
         if (p.withdrawn || (p.roundCheckIn?.[1] ?? p.checkedIn) === false) return p;
+        const pRoom = p.assignedRoom ?? (div.id === 'expert' ? 'Room 1' : selectedRoom);
+        if (pRoom !== selectedRoom) return p;
         return {
           ...p,
           roundCheckIn: { ...(p.roundCheckIn ?? {}), [roundNum]: checkedIn },
@@ -228,20 +238,26 @@ export function AdminConsole({ state, onUpdateState }: AdminConsoleProps) {
 
   const handleFinalizeCheckInAndDraw = (divId: DivisionId, roundNum: 1 | 2 | 3 | 4) => {
     onUpdateState((prev) => {
-      const updatedDiv = finalizeRoundCheckIn(prev.divisions[divId], roundNum);
-      let nextExpert = divId === 'expert' ? updatedDiv : prev.divisions.expert;
-      let nextBeginner = divId === 'beginner' ? updatedDiv : prev.divisions.beginner;
       if (roundNum === 1) {
+        const updatedDiv = finalizeRoundCheckIn(prev.divisions[divId], 1);
+        let nextExpert = divId === 'expert' ? updatedDiv : prev.divisions.expert;
+        let nextBeginner = divId === 'beginner' ? updatedDiv : prev.divisions.beginner;
         const balanced = balanceRoomsAcrossDivisions(nextExpert, nextBeginner);
         nextExpert = balanced.expert;
         nextBeginner = balanced.beginner;
+        return {
+          ...prev,
+          isDemo: false,
+          divisions: { expert: nextExpert, beginner: nextBeginner },
+        };
       }
+      const updatedDiv = finalizeRoundCheckIn(prev.divisions[divId], roundNum, selectedRoom);
       return {
         ...prev,
         isDemo: false,
         divisions: {
-          expert: nextExpert,
-          beginner: nextBeginner,
+          ...prev.divisions,
+          [divId]: updatedDiv,
         },
       };
     });
@@ -251,16 +267,14 @@ export function AdminConsole({ state, onUpdateState }: AdminConsoleProps) {
 
   const handleFinalizeBothRound1 = () => {
     onUpdateState((prev) => {
-      const nextExpert = finalizeRoundCheckIn(prev.divisions.expert, 1);
-      const nextBeginner = finalizeRoundCheckIn(prev.divisions.beginner, 1);
-      const balanced = balanceRoomsAcrossDivisions(nextExpert, nextBeginner);
+      const { expert, beginner } = finalizeBothRound1CheckIn(
+        prev.divisions.expert,
+        prev.divisions.beginner
+      );
       return {
         ...prev,
         isDemo: false,
-        divisions: {
-          expert: balanced.expert,
-          beginner: balanced.beginner,
-        },
+        divisions: { expert, beginner },
       };
     });
     setSelectedRoundIdx({ expert: 0, beginner: 0 });
@@ -404,9 +418,13 @@ export function AdminConsole({ state, onUpdateState }: AdminConsoleProps) {
     const breakSize = getTargetBreakSize(div);
 
     const finalizedRounds = div.finalizedCheckInRounds ?? [];
+    const roomFinalizedRounds = div.finalizedRoomCheckIns?.[selectedRoom] ?? [];
     const viewingRoundNum = currentRound?.stage === 'PRELIM' ? currentRound.number : 0;
     const needsRoundCheckIn =
-      viewingRoundNum >= 2 && viewingRoundNum <= 4 && !finalizedRounds.includes(viewingRoundNum);
+      viewingRoundNum >= 2 &&
+      viewingRoundNum <= 4 &&
+      !finalizedRounds.includes(viewingRoundNum) &&
+      !roomFinalizedRounds.includes(viewingRoundNum);
 
     let nextButtonLabel = 'Pair Round 1';
     if (rounds.length > 0) {
@@ -433,6 +451,9 @@ export function AdminConsole({ state, onUpdateState }: AdminConsoleProps) {
 
     const q = searchQuery.trim().toLowerCase();
     const filteredMatches = (currentRound?.matches ?? []).filter((m) => {
+      if (currentRound?.stage === 'PRELIM' && m.roomName && m.roomName !== selectedRoom && roomFilter !== 'all') {
+        return false;
+      }
       if (roomFilter !== 'all' && m.roomName !== roomFilter) return false;
       if (!q) return true;
       const wName = playerMap.get(m.whiteId)?.name.toLowerCase() ?? '';
@@ -784,13 +805,24 @@ export function AdminConsole({ state, onUpdateState }: AdminConsoleProps) {
   const renderDivisionCheckIn = (div: DivisionState) => {
     const isRound1 = checkInRound === 1;
     const finalizedRounds = div.finalizedCheckInRounds ?? [];
+    const roomFinalizedRounds = div.finalizedRoomCheckIns?.[selectedRoom] ?? [];
     const r1Done = getPrelimRounds(div).length > 0 || finalizedRounds.includes(1);
-    const alreadyFinalizedThisRound = finalizedRounds.includes(checkInRound);
+    const alreadyFinalizedThisRound = isRound1
+      ? r1Done
+      : finalizedRounds.includes(checkInRound) || roomFinalizedRounds.includes(checkInRound);
 
-    // R1 absentees never appear in R2, R3, R4 check-in rosters
+    // R1: everyone in same room. R2-R4: R1 absentees never appear, and scoped to selectedRoom!
     const roster = isRound1
       ? div.players
-      : div.players.filter((p) => !p.withdrawn && (p.roundCheckIn?.[1] ?? p.checkedIn) !== false);
+      : div.players.filter((p) => {
+          if (p.withdrawn || (p.roundCheckIn?.[1] ?? p.checkedIn) === false) return false;
+          const pRoom = p.assignedRoom ?? (div.id === 'expert' ? 'Room 1' : selectedRoom);
+          return pRoom === selectedRoom;
+        });
+
+    if (!isRound1 && roster.length === 0 && div.id === 'expert' && selectedRoom === 'Room 2') {
+      return null;
+    }
 
     const checkedInCount = roster.filter((p) =>
       isRound1 ? (p.roundCheckIn?.[1] ?? p.checkedIn) !== false : (p.roundCheckIn?.[checkInRound] ?? false)
@@ -1099,6 +1131,15 @@ export function AdminConsole({ state, onUpdateState }: AdminConsoleProps) {
             aria-label="Tournament Title"
           />
           <span className="admin-badge">Arbiter Console</span>
+          <span
+            className="admin-badge"
+            style={{ background: '#111827', color: '#ffffff', borderColor: '#111827' }}
+          >
+            {selectedRoom}
+          </span>
+          <button className="btn btn-sm" onClick={onSwitchRoom}>
+            Switch Room
+          </button>
         </div>
 
         <div className="admin-header-actions">
@@ -1290,6 +1331,7 @@ export function AdminConsole({ state, onUpdateState }: AdminConsoleProps) {
 
             <div className={divFilter === 'both' ? 'admin-grid-2' : ''}>
               {(divFilter === 'both' || divFilter === 'expert') &&
+                !(selectedRoom === 'Room 2' && roomFilter === 'Room 2' && getPrelimRounds(state.divisions.expert).length > 0) &&
                 renderDivisionPairings(state.divisions.expert)}
               {(divFilter === 'both' || divFilter === 'beginner') &&
                 renderDivisionPairings(state.divisions.beginner)}

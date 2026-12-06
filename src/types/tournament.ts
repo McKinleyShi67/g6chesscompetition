@@ -42,6 +42,7 @@ export interface Player {
   checkedIn: boolean;
   checkedInDay2: boolean;
   roundCheckIn?: Record<number, boolean>; // rounds 1..4
+  assignedRoom?: 'Room 1' | 'Room 2';
   withdrawn: boolean;
   withdrawReason?: string;
 }
@@ -83,6 +84,7 @@ export interface DivisionState {
   checkInFinalized: boolean;
   checkInDay2Finalized: boolean;
   finalizedCheckInRounds?: number[]; // rounds 1..4 finalized
+  finalizedRoomCheckIns?: Record<string, number[]>; // per-room finalized rounds
   breakSize: number; // power of 2 closest to ~35% of checked-in players
   players: Player[];
   rounds: Round[];

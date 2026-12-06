@@ -7,6 +7,7 @@ import {
   computePodium,
   computeStandings,
   createEmptyDivision,
+  finalizeBothRound1CheckIn,
   finalizeCheckIn,
   finalizeDay2CheckIn,
   finalizeRoundCheckIn,
@@ -371,5 +372,45 @@ describe('G6 Chess Tournament Engine', () => {
       r2Match.whiteId === 'expert-p6' ? r2Match.result === 'B_FORFEIT_WIN' : r2Match.result === 'W_FORFEIT_WIN'
     ).toBe(true);
     expect(expert.players.find((p) => p.id === 'expert-p6')?.withdrawn).toBe(false);
+  });
+
+  it('keeps every player in the same assigned room across all 4 rounds with equal total people per room', () => {
+    const ePlayers = makePlayers(6, 'expert').map((p) => ({
+      ...p,
+      checkedIn: true,
+      roundCheckIn: { 1: true },
+    }));
+    const bPlayers = makePlayers(14, 'beginner').map((p) => ({
+      ...p,
+      checkedIn: true,
+      roundCheckIn: { 1: true },
+    }));
+
+    const { expert, beginner } = finalizeBothRound1CheckIn(
+      { ...createEmptyDivision('expert'), players: ePlayers },
+      { ...createEmptyDivision('beginner'), players: bPlayers }
+    );
+
+    const room1Total =
+      expert.players.filter((p) => p.assignedRoom === 'Room 1').length +
+      beginner.players.filter((p) => p.assignedRoom === 'Room 1').length;
+    const room2Total =
+      expert.players.filter((p) => p.assignedRoom === 'Room 2').length +
+      beginner.players.filter((p) => p.assignedRoom === 'Room 2').length;
+
+    expect(room1Total).toBe(10);
+    expect(room2Total).toBe(10);
+    expect(expert.players.every((p) => p.assignedRoom === 'Room 1')).toBe(true);
+
+    // Verify no Beginner ever plays in a different room than their assignedRoom across all 4 rounds
+    const bMap = new Map(beginner.players.map((p) => [p.id, p]));
+    for (const r of beginner.rounds) {
+      for (const m of r.matches) {
+        expect(bMap.get(m.whiteId)?.assignedRoom).toBe(m.roomName);
+        if (m.blackId) {
+          expect(bMap.get(m.blackId)?.assignedRoom).toBe(m.roomName);
+        }
+      }
+    }
   });
 });

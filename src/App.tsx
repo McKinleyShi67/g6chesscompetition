@@ -53,6 +53,8 @@ export default function App() {
   const [authChecked, setAuthChecked] = useState(projectorMode);
   const [authProtected, setAuthProtected] = useState(false);
   const [authorized, setAuthorized] = useState(projectorMode);
+  const [selectedRoom, setSelectedRoom] = useState<'Room 1' | 'Room 2' | null>(null);
+  const [pendingRoom, setPendingRoom] = useState<'Room 1' | 'Room 2'>('Room 1');
   const [passcodeInput, setPasscodeInput] = useState('');
   const [authError, setAuthError] = useState('');
 
@@ -131,13 +133,16 @@ export default function App() {
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError('');
-    const ok = await loginArbiter(passcodeInput);
-    if (ok) {
+    if (authProtected && !authorized) {
+      const ok = await loginArbiter(passcodeInput);
+      if (!ok) {
+        setAuthError('Incorrect arbiter passcode.');
+        return;
+      }
       setAuthorized(true);
       setPasscodeInput('');
-    } else {
-      setAuthError('Incorrect arbiter passcode.');
     }
+    setSelectedRoom(pendingRoom);
   };
 
   if (projectorMode) {
@@ -152,34 +157,53 @@ export default function App() {
     );
   }
 
-  if (authProtected && !authorized) {
+  if ((authProtected && !authorized) || !selectedRoom) {
     return (
       <div
         className="admin-shell"
         style={{ alignItems: 'center', justifyContent: 'center', padding: 24 }}
       >
-        <div className="panel" style={{ width: '100%', maxWidth: 400, padding: 24 }}>
+        <div className="panel" style={{ width: '100%', maxWidth: 420, padding: 24 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
             <Lock size={18} />
-            <h2 style={{ margin: 0, fontSize: 18 }}>Arbiter Console Locked</h2>
+            <h2 style={{ margin: 0, fontSize: 18 }}>Arbiter Room Login</h2>
           </div>
           <p style={{ margin: '0 0 16px', fontSize: 13, color: '#4b5563' }}>
-            Enter the arbiter passcode to edit pairings and results, or open the public Projector View.
+            Select which room this console manages. After Round 1 Check-In, check-ins and pairings are scoped to your selected room.
           </p>
-          <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <input
-              type="password"
-              className="input"
-              placeholder="Arbiter Passcode"
-              value={passcodeInput}
-              onChange={(e) => setPasscodeInput(e.target.value)}
-              autoFocus
-            />
+          <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              {(['Room 1', 'Room 2'] as const).map((rm) => (
+                <button
+                  key={rm}
+                  type="button"
+                  className={`btn ${pendingRoom === rm ? 'btn-primary' : ''}`}
+                  onClick={() => setPendingRoom(rm)}
+                  style={{ padding: '10px 12px', flexDirection: 'column', gap: 2 }}
+                >
+                  <span>{rm}</span>
+                  <span style={{ fontSize: 11, opacity: 0.8, fontWeight: 500 }}>
+                    {rm === 'Room 1' ? 'All Experts + Beginners' : 'Beginners'}
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            {authProtected && !authorized && (
+              <input
+                type="password"
+                className="input"
+                placeholder="Arbiter Passcode"
+                value={passcodeInput}
+                onChange={(e) => setPasscodeInput(e.target.value)}
+                autoFocus
+              />
+            )}
             {authError && (
               <div style={{ fontSize: 12, color: '#b91c1c', fontWeight: 600 }}>{authError}</div>
             )}
             <button type="submit" className="btn btn-primary">
-              Unlock Arbiter Console
+              Enter {pendingRoom} Console
             </button>
           </form>
           <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid #e5e7eb' }}>
@@ -196,5 +220,12 @@ export default function App() {
     );
   }
 
-  return <AdminConsole state={state} onUpdateState={updateState} />;
+  return (
+    <AdminConsole
+      state={state}
+      onUpdateState={updateState}
+      selectedRoom={selectedRoom}
+      onSwitchRoom={() => setSelectedRoom(null)}
+    />
+  );
 }
