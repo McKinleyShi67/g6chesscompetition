@@ -853,9 +853,15 @@ export function AdminConsole({
     const locked = isRound1 ? r1Done : !r1Done || alreadyFinalizedThisRound;
 
     const q = checkInSearch.trim().toLowerCase();
-    const filteredPlayers = roster.filter(
-      (p) => !q || p.name.toLowerCase().includes(q) || p.classRoom.toLowerCase().includes(q)
-    );
+    const filteredPlayers = roster.filter((p) => {
+      if (!q) return true;
+      const room = (p.assignedRoom ?? '').toLowerCase();
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.classRoom.toLowerCase().includes(q) ||
+        room.includes(q)
+      );
+    });
 
     return (
       <div className="panel" key={div.id}>
@@ -1265,18 +1271,41 @@ export function AdminConsole({
                     : `R${checkInRound} absentees receive an immediate loss for R${checkInRound} only and can still play later rounds.`}
                 </span>
               </div>
-              <div style={{ position: 'relative' }}>
+              <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
                 <Search
                   size={14}
                   style={{ position: 'absolute', left: 10, top: 9, color: '#9ca3af' }}
                 />
                 <input
                   className="input"
-                  style={{ paddingLeft: 30, width: 240 }}
-                  placeholder="Filter contestant or class..."
+                  style={{ paddingLeft: 30, paddingRight: checkInSearch ? 28 : 10, width: 270 }}
+                  placeholder="Search contestant, class, or room..."
                   value={checkInSearch}
                   onChange={(e) => setCheckInSearch(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') setCheckInSearch('');
+                  }}
                 />
+                {checkInSearch && (
+                  <button
+                    type="button"
+                    aria-label="Clear search"
+                    onClick={() => setCheckInSearch('')}
+                    style={{
+                      position: 'absolute',
+                      right: 6,
+                      border: 'none',
+                      background: 'transparent',
+                      color: '#6b7280',
+                      cursor: 'pointer',
+                      fontSize: 14,
+                      lineHeight: 1,
+                      padding: '2px 4px',
+                    }}
+                  >
+                    ×
+                  </button>
+                )}
               </div>
             </div>
 
