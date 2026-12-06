@@ -112,6 +112,7 @@ export interface TournamentState {
   divisions: Record<DivisionId, DivisionState>;
   timer: TimerState;
   projectorMode: ProjectorMode;
+  projectorRound?: 'AUTO' | number;
   tickerMessage: string;
 }
 

@@ -1195,6 +1195,26 @@ export function AdminConsole({
               </button>
             ))}
           </div>
+          <select
+            aria-label="Projector Round"
+            className="input"
+            style={{ fontSize: 12, padding: '4px 8px' }}
+            value={String(state.projectorRound ?? 'AUTO')}
+            onChange={(e) => {
+              const val = e.target.value;
+              onUpdateState((p) => ({
+                ...p,
+                projectorRound: val === 'AUTO' ? 'AUTO' : Number(val),
+              }));
+            }}
+          >
+            <option value="AUTO">Auto (Active Round)</option>
+            {[1, 2, 3, 4].map((rNum) => (
+              <option key={rNum} value={String(rNum)}>
+                Round {rNum}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 

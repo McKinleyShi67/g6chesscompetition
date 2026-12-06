@@ -166,8 +166,12 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
 
   const renderZonePairings = (div: DivisionState, perPage = 8) => {
     const playerMap = new Map(div.players.map((p) => [p.id, p]));
-    const latestRound = div.rounds[div.rounds.length - 1];
-    const matches = latestRound?.matches ?? [];
+    const selectedRound = state.projectorRound ?? 'AUTO';
+    const activeRound =
+      selectedRound === 'AUTO'
+        ? div.rounds.find((r) => !r.matches.every(isMatchCompleted)) ?? div.rounds[div.rounds.length - 1]
+        : div.rounds.find((r) => r.number === selectedRound) ?? div.rounds[div.rounds.length - 1];
+    const matches = activeRound?.matches ?? [];
     const totalPages = Math.max(1, Math.ceil(matches.length / perPage));
     const currentPage = pageIdx % totalPages;
     const visible = matches.slice(currentPage * perPage, (currentPage + 1) * perPage);
@@ -182,7 +186,7 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
             </div>
           </div>
           <div className="proj-zone-meta mono">
-            {latestRound ? `${latestRound.name} • ${doneCount}/${matches.length}` : 'Awaiting Pairings'}
+            {activeRound ? `${activeRound.name} • ${doneCount}/${matches.length}` : 'Awaiting Pairings'}
             {totalPages > 1 ? ` • Page ${currentPage + 1}/${totalPages}` : ''}
           </div>
         </div>
@@ -480,6 +484,25 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
               <span className="proj-live-dot" />
               Live Arena
             </div>
+            <select
+              aria-label="Projector Round"
+              className="proj-icon-btn"
+              value={String(state.projectorRound ?? 'AUTO')}
+              onChange={(e) => {
+                const val = e.target.value;
+                onUpdateState((p) => ({
+                  ...p,
+                  projectorRound: val === 'AUTO' ? 'AUTO' : Number(val),
+                }));
+              }}
+            >
+              <option value="AUTO">Auto (Active Round)</option>
+              {[1, 2, 3, 4].map((rNum) => (
+                <option key={rNum} value={String(rNum)}>
+                  Round {rNum}
+                </option>
+              ))}
+            </select>
             <select
               aria-label="Projector Mode"
               className="proj-icon-btn"
