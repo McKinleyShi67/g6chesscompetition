@@ -154,7 +154,7 @@ const server = http.createServer(async (req, res) => {
   const pathname = url.pathname;
 
   if (pathname === '/api/health') {
-    return sendJson(res, 200, { ok: true });
+    return sendJson(res, 200, { ok: true, version: '2.1-4round-checkin' });
   }
 
   if (pathname === '/api/auth/status' && req.method === 'GET') {
