@@ -432,6 +432,11 @@ body {
   color: #ffffff;
 }
 
+.score-btn.active-ff {
+  background: #b91c1c;
+  color: #ffffff;
+}
+
 /* =========================================================
    GRANDMASTER BROADCAST PROJECTOR VIEW (.projector-shell)
    ========================================================= */

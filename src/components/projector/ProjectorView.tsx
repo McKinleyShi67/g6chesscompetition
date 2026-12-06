@@ -44,7 +44,7 @@ function formatMatchScoreBadge(result: MatchResult, isKnockout: boolean): string
     case 'B_FORFEIT_WIN':
       return 'BFF 0–2';
     case 'DOUBLE_FORFEIT':
-      return 'FF 0–0';
+      return '0 — 0';
     case 'BYE':
       return 'BYE +2';
     case 'PENDING':

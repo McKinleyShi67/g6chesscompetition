@@ -632,6 +632,15 @@ export function AdminConsole({
                           >
                             0–1
                           </button>
+                          <button
+                            className={`score-btn ${m.result === 'DOUBLE_FORFEIT' ? 'active-ff' : ''}`}
+                            onClick={() =>
+                              handleSetResult(div.id, currentRound.id, m.id, 'DOUBLE_FORFEIT')
+                            }
+                            title="0–0 (0 points for each player)"
+                          >
+                            0–0
+                          </button>
                         </div>
                       ) : (
                         <div className="score-seg">
