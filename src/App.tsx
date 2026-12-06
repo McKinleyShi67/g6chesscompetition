@@ -25,11 +25,13 @@ function normalizeTournamentState(raw: TournamentState): TournamentState {
     rooms: Array.isArray(div.rooms) && div.rooms.length > 0 ? div.rooms : defaultRooms,
     checkInFinalized: div.checkInFinalized ?? false,
     checkInDay2Finalized: div.checkInDay2Finalized ?? false,
+    finalizedCheckInRounds: div.finalizedCheckInRounds ?? [],
     breakSize: div.breakSize ?? 0,
     players: (div.players ?? []).map((p) => ({
       ...p,
       checkedIn: p.checkedIn ?? false,
       checkedInDay2: p.checkedInDay2 ?? false,
+      roundCheckIn: p.roundCheckIn ?? { 1: p.checkedIn ?? false },
     })),
   });
 
@@ -37,7 +39,7 @@ function normalizeTournamentState(raw: TournamentState): TournamentState {
     ...raw,
     divisions: {
       expert: normDiv(raw.divisions.expert, ['Room 1']),
-      beginner: normDiv(raw.divisions.beginner, ['Room 2', 'Room 3']),
+      beginner: normDiv(raw.divisions.beginner, ['Room 1', 'Room 2']),
     },
   };
 }

@@ -69,6 +69,294 @@ export function assignRoomsToMatches(matches: Match[], rooms: string[]): Match[]
   });
 }
 
+export function finalizeRoundCheckIn(division: DivisionState, roundNumber: number): DivisionState {
+  const prevFinalized = division.finalizedCheckInRounds ?? [];
+  const nextFinalized = prevFinalized.includes(roundNumber)
+    ? prevFinalized
+    : [...prevFinalized, roundNumber];
+
+  if (roundNumber === 1) {
+    const updatedPlayers = division.players.map((p) => {
+      const presentR1 = p.roundCheckIn?.[1] ?? p.checkedIn;
+      if (presentR1 === false) {
+        return {
+          ...p,
+          checkedIn: false,
+          roundCheckIn: { ...(p.roundCheckIn ?? {}), 1: false },
+          withdrawn: true,
+          withdrawReason: 'Absent Round 1',
+        };
+      }
+      return {
+        ...p,
+        checkedIn: true,
+        roundCheckIn: { ...(p.roundCheckIn ?? {}), 1: true },
+        withdrawn: p.withdrawReason === 'Absent Round 1' || p.withdrawReason === 'Absent Day 1' ? false : p.withdrawn,
+        withdrawReason:
+          p.withdrawReason === 'Absent Round 1' || p.withdrawReason === 'Absent Day 1'
+            ? undefined
+            : p.withdrawReason,
+      };
+    });
+
+    const activeCount = updatedPlayers.filter((p) => !p.withdrawn && p.checkedIn !== false).length;
+    const breakSize = computeBreakSize(activeCount);
+    const nextDiv: DivisionState = {
+      ...division,
+      checkInFinalized: true,
+      finalizedCheckInRounds: nextFinalized,
+      breakSize,
+      players: updatedPlayers,
+    };
+
+    const existingPrelims = getPrelimRounds(nextDiv);
+    if (existingPrelims.length === 0 && activeCount >= 2) {
+      const fourRounds = generateFourRoundRandomSchedule(nextDiv);
+      return {
+        ...nextDiv,
+        rounds: fourRounds,
+      };
+    }
+    return nextDiv;
+  }
+
+  // Rounds 2, 3, 4: absentees get an immediate loss in this round only, NOT withdrawn from future rounds
+  const playerMap = new Map(division.players.map((p) => [p.id, p]));
+  const updatedRounds = division.rounds.map((r) => {
+    if (r.stage !== 'PRELIM' || r.number !== roundNumber) return r;
+    const now = Date.now();
+    return {
+      ...r,
+      matches: r.matches.map((m) => {
+        if (!m.blackId || m.result === 'BYE') return m;
+        const wPlayer = playerMap.get(m.whiteId);
+        const bPlayer = playerMap.get(m.blackId);
+        const wPresent = wPlayer ? (wPlayer.roundCheckIn?.[roundNumber] ?? false) : false;
+        const bPresent = bPlayer ? (bPlayer.roundCheckIn?.[roundNumber] ?? false) : false;
+
+        if (!wPresent && !bPresent) {
+          return { ...m, result: 'DOUBLE_FORFEIT' as MatchResult, lastResultAt: now };
+        }
+        if (!wPresent && bPresent) {
+          return { ...m, result: 'B_FORFEIT_WIN' as MatchResult, lastResultAt: now };
+        }
+        if (wPresent && !bPresent) {
+          return { ...m, result: 'W_FORFEIT_WIN' as MatchResult, lastResultAt: now };
+        }
+        return m;
+      }),
+    };
+  });
+
+  return {
+    ...division,
+    finalizedCheckInRounds: nextFinalized,
+    rounds: updatedRounds,
+  };
+}
+
+export function generateFourRoundRandomSchedule(division: DivisionState): Round[] {
+  const active = division.players.filter(isPlayerActive);
+  if (active.length < 2) return [];
+
+  // Fisher-Yates shuffle for random draw
+  const shuffled: Array<Player | null> = [...active];
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
+  if (shuffled.length % 2 === 1) {
+    shuffled.push(null); // BYE dummy vertex
+  }
+
+  const m = shuffled.length;
+  const totalUniqueRounds = m - 1;
+  const roundCount = 4;
+
+  interface Edge {
+    id: number;
+    roundIdx: number;
+    u: number;
+    v: number;
+    whiteIsU?: boolean;
+  }
+
+  const edges: Edge[] = [];
+  const adj: Array<Array<{ edgeId: number; to: number }>> = Array.from({ length: m }, () => []);
+
+  for (let rIdx = 0; rIdx < roundCount; rIdx++) {
+    const rotSteps = rIdx % totalUniqueRounds;
+    const rotated = [shuffled[0], ...shuffled.slice(1)];
+    for (let step = 0; step < rotSteps; step++) {
+      const last = rotated.pop()!;
+      rotated.splice(1, 0, last);
+    }
+
+    // Build index map for rotated positions
+    const idxOf = new Map<Player | null, number>();
+    shuffled.forEach((p, idx) => idxOf.set(p, idx));
+
+    for (let i = 0; i < m / 2; i++) {
+      const p1 = rotated[i];
+      const p2 = rotated[m - 1 - i];
+      const u = idxOf.get(p1)!;
+      const v = idxOf.get(p2)!;
+      const edgeId = edges.length;
+      edges.push({ id: edgeId, roundIdx: rIdx, u, v });
+      adj[u].push({ edgeId, to: v });
+      adj[v].push({ edgeId, to: u });
+    }
+  }
+
+  // Eulerian circuit orientation on the 4-regular multigraph -> every vertex gets exact 2 White, 2 Black!
+  const usedEdge = new Array<boolean>(edges.length).fill(false);
+  const ptr = new Array<number>(m).fill(0);
+
+  for (let start = 0; start < m; start++) {
+    const stack: Array<{ v: number; viaEdge: number | null; from: number | null }> = [
+      { v: start, viaEdge: null, from: null },
+    ];
+    while (stack.length > 0) {
+      const top = stack[stack.length - 1];
+      const u = top.v;
+      while (ptr[u] < adj[u].length && usedEdge[adj[u][ptr[u]].edgeId]) {
+        ptr[u]++;
+      }
+      if (ptr[u] < adj[u].length) {
+        const { edgeId, to } = adj[u][ptr[u]++];
+        usedEdge[edgeId] = true;
+        stack.push({ v: to, viaEdge: edgeId, from: u });
+      } else {
+        stack.pop();
+        if (top.viaEdge !== null && top.from !== null) {
+          const edge = edges[top.viaEdge];
+          // Orient along circuit: top.from -> top.v (top.from plays White, top.v plays Black)
+          edge.whiteIsU = edge.u === top.from;
+        }
+      }
+    }
+  }
+
+  const rounds: Round[] = [];
+  for (let rIdx = 0; rIdx < roundCount; rIdx++) {
+    const roundNumber = rIdx + 1;
+    const roundEdges = edges.filter((e) => e.roundIdx === rIdx);
+    const matches: Match[] = [];
+    let byeMatch: Match | null = null;
+    let boardNum = 1;
+
+    for (const e of roundEdges) {
+      const pU = shuffled[e.u];
+      const pV = shuffled[e.v];
+      if (!pU || !pV) {
+        const realPlayer = (pU ?? pV)!;
+        byeMatch = {
+          id: `${division.id}-r${roundNumber}-bye`,
+          boardNumber: 0,
+          boardLabel: '',
+          roomIndex: 0,
+          roomName: division.rooms[0] ?? 'Room 1',
+          whiteId: realPlayer.id,
+          blackId: null,
+          result: 'BYE',
+          stage: 'PRELIM',
+          lastResultAt: Date.now(),
+        };
+        continue;
+      }
+
+      const white = e.whiteIsU ? pU : pV;
+      const black = e.whiteIsU ? pV : pU;
+      matches.push({
+        id: `${division.id}-r${roundNumber}-b${boardNum}`,
+        boardNumber: boardNum,
+        boardLabel: `${division.boardPrefix}${boardNum}`,
+        roomIndex: 0,
+        roomName: division.rooms[0] ?? 'Room 1',
+        whiteId: white.id,
+        blackId: black.id,
+        result: 'PENDING',
+        stage: 'PRELIM',
+      });
+      boardNum++;
+    }
+
+    if (byeMatch) {
+      byeMatch.boardNumber = boardNum;
+      byeMatch.boardLabel = `${division.boardPrefix}${boardNum}`;
+      matches.push(byeMatch);
+    }
+
+    rounds.push({
+      id: `${division.id}-r${roundNumber}`,
+      number: roundNumber,
+      name: `Round ${roundNumber}`,
+      stage: 'PRELIM',
+      matches,
+      createdAt: Date.now(),
+    });
+  }
+
+  return rounds;
+}
+
+/**
+ * Places ALL Expert matches in Room 1, and mixes enough Beginner matches into Room 1
+ * so that total players in Room 1 and Room 2 are equal (remaining Beginners in Room 2).
+ */
+export function balanceRoomsAcrossDivisions(
+  expert: DivisionState,
+  beginner: DivisionState
+): { expert: DivisionState; beginner: DivisionState } {
+  const maxPrelims = Math.max(getPrelimRounds(expert).length, getPrelimRounds(beginner).length);
+  if (maxPrelims === 0) return { expert, beginner };
+
+  const expertRounds = expert.rounds.map((r) => ({ ...r, matches: [...r.matches] }));
+  const beginnerRounds = beginner.rounds.map((r) => ({ ...r, matches: [...r.matches] }));
+
+  for (let roundNum = 1; roundNum <= maxPrelims; roundNum++) {
+    const eRound = expertRounds.find((r) => r.stage === 'PRELIM' && r.number === roundNum);
+    const bRound = beginnerRounds.find((r) => r.stage === 'PRELIM' && r.number === roundNum);
+
+    const eCount = eRound ? eRound.matches.filter((m) => m.blackId !== null).length : 0;
+    const bMatches = bRound ? bRound.matches : [];
+    const bPlayCount = bMatches.filter((m) => m.blackId !== null).length;
+
+    const totalPlayBoards = eCount + bPlayCount;
+    const targetPerRoom = Math.round(totalPlayBoards / 2);
+    const beginnersInRoom1 = Math.max(0, Math.min(bPlayCount, targetPerRoom - eCount));
+
+    if (eRound) {
+      eRound.matches = eRound.matches.map((m) => ({
+        ...m,
+        roomIndex: 0,
+        roomName: 'Room 1',
+      }));
+    }
+
+    if (bRound) {
+      let playIdx = 0;
+      bRound.matches = bRound.matches.map((m) => {
+        if (m.blackId === null) {
+          return { ...m, roomIndex: 1, roomName: 'Room 2' };
+        }
+        const inRoom1 = playIdx < beginnersInRoom1;
+        playIdx++;
+        return {
+          ...m,
+          roomIndex: inRoom1 ? 0 : 1,
+          roomName: inRoom1 ? 'Room 1' : 'Room 2',
+        };
+      });
+    }
+  }
+
+  return {
+    expert: { ...expert, rounds: expertRounds },
+    beginner: { ...beginner, rounds: beginnerRounds },
+  };
+}
+
 export function finalizeCheckIn(division: DivisionState): DivisionState {
   const checkedInCount = division.players.filter((p) => p.checkedIn !== false).length;
   const breakSize = computeBreakSize(checkedInCount);
@@ -1003,6 +1291,7 @@ export function createEmptyDivision(id: DivisionId): DivisionState {
       swissRoundCount: 4,
       checkInFinalized: false,
       checkInDay2Finalized: false,
+      finalizedCheckInRounds: [],
       breakSize: 0,
       players: [],
       rounds: [],
@@ -1014,11 +1303,12 @@ export function createEmptyDivision(id: DivisionId): DivisionState {
     name: 'Beginner Division',
     zoneLabel: 'Zone B',
     boardPrefix: 'B',
-    rooms: ['Room 2', 'Room 3'],
+    rooms: ['Room 1', 'Room 2'],
     format: 'swiss',
     swissRoundCount: 4,
     checkInFinalized: false,
     checkInDay2Finalized: false,
+    finalizedCheckInRounds: [],
     breakSize: 0,
     players: [],
     rounds: [],

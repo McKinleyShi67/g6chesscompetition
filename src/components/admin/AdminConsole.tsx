@@ -24,10 +24,10 @@ import type {
 } from '../../types/tournament';
 import {
   applyMatchResultWithRules,
+  balanceRoomsAcrossDivisions,
   computeBreakSize,
   computeStandings,
-  finalizeCheckIn,
-  finalizeDay2CheckIn,
+  finalizeRoundCheckIn,
   generateNextKnockoutRound,
   generateNextPrelimRound,
   getKnockoutRounds,
@@ -71,7 +71,7 @@ export function AdminConsole({ state, onUpdateState }: AdminConsoleProps) {
   const [roomFilter, setRoomFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [checkInSearch, setCheckInSearch] = useState('');
-  const [checkInDay, setCheckInDay] = useState<1 | 2>(1);
+  const [checkInRound, setCheckInRound] = useState<1 | 2 | 3 | 4>(1);
   const [selectedRoundIdx, setSelectedRoundIdx] = useState<Record<DivisionId, number | null>>({
     expert: null,
     beginner: null,
@@ -189,49 +189,81 @@ export function AdminConsole({ state, onUpdateState }: AdminConsoleProps) {
     setSelectedRoundIdx((prev) => ({ ...prev, [divId]: null }));
   };
 
-  const handleToggleCheckIn = (divId: DivisionId, playerId: string, day: 1 | 2) => {
+  const handleToggleCheckIn = (divId: DivisionId, playerId: string, roundNum: 1 | 2 | 3 | 4) => {
     updateDivision(divId, (div) => ({
       ...div,
       players: div.players.map((p) => {
         if (p.id !== playerId) return p;
-        if (day === 1) {
-          return { ...p, checkedIn: !(p.checkedIn !== false) };
-        }
-        return { ...p, checkedInDay2: !(p.checkedInDay2 !== false) };
+        const curr = roundNum === 1 ? (p.roundCheckIn?.[1] ?? p.checkedIn) : (p.roundCheckIn?.[roundNum] ?? false);
+        const nextVal = !curr;
+        return {
+          ...p,
+          checkedIn: roundNum === 1 ? nextVal : p.checkedIn,
+          roundCheckIn: { ...(p.roundCheckIn ?? {}), [roundNum]: nextVal },
+        };
       }),
     }));
   };
 
-  const handleSetAllCheckIn = (divId: DivisionId, checkedIn: boolean, day: 1 | 2) => {
+  const handleSetAllCheckIn = (divId: DivisionId, checkedIn: boolean, roundNum: 1 | 2 | 3 | 4) => {
     updateDivision(divId, (div) => ({
       ...div,
       players: div.players.map((p) => {
-        if (day === 1) return { ...p, checkedIn };
-        // Only players present on Day 1 can check in on Day 2
-        if (p.checkedIn === false) return p;
-        return { ...p, checkedInDay2: checkedIn };
+        if (roundNum === 1) {
+          return {
+            ...p,
+            checkedIn,
+            roundCheckIn: { ...(p.roundCheckIn ?? {}), 1: checkedIn },
+          };
+        }
+        // Round 1 absentees never appear / never get checked in for R2-R4
+        if (p.withdrawn || (p.roundCheckIn?.[1] ?? p.checkedIn) === false) return p;
+        return {
+          ...p,
+          roundCheckIn: { ...(p.roundCheckIn ?? {}), [roundNum]: checkedIn },
+        };
       }),
     }));
   };
 
-  const handleFinalizeCheckInAndDraw = (divId: DivisionId, day: 1 | 2) => {
-    updateDivision(divId, (div) => {
-      if (day === 1) {
-        const finalized = finalizeCheckIn(div);
-        if (finalized.rounds.length === 0) {
-          const r1 = generateNextPrelimRound(finalized);
-          if (r1) return { ...finalized, rounds: [r1] };
-        }
-        return finalized;
+  const handleFinalizeCheckInAndDraw = (divId: DivisionId, roundNum: 1 | 2 | 3 | 4) => {
+    onUpdateState((prev) => {
+      const updatedDiv = finalizeRoundCheckIn(prev.divisions[divId], roundNum);
+      let nextExpert = divId === 'expert' ? updatedDiv : prev.divisions.expert;
+      let nextBeginner = divId === 'beginner' ? updatedDiv : prev.divisions.beginner;
+      if (roundNum === 1) {
+        const balanced = balanceRoomsAcrossDivisions(nextExpert, nextBeginner);
+        nextExpert = balanced.expert;
+        nextBeginner = balanced.beginner;
       }
-      const finalizedDay2 = finalizeDay2CheckIn(div);
-      if (getPrelimRounds(finalizedDay2).length === 2) {
-        const r3 = generateNextPrelimRound(finalizedDay2);
-        if (r3) return { ...finalizedDay2, rounds: [...finalizedDay2.rounds, r3] };
-      }
-      return finalizedDay2;
+      return {
+        ...prev,
+        isDemo: false,
+        divisions: {
+          expert: nextExpert,
+          beginner: nextBeginner,
+        },
+      };
     });
-    setSelectedRoundIdx((prev) => ({ ...prev, [divId]: null }));
+    setSelectedRoundIdx((prev) => ({ ...prev, [divId]: roundNum - 1 }));
+    setTab('pairings');
+  };
+
+  const handleFinalizeBothRound1 = () => {
+    onUpdateState((prev) => {
+      const nextExpert = finalizeRoundCheckIn(prev.divisions.expert, 1);
+      const nextBeginner = finalizeRoundCheckIn(prev.divisions.beginner, 1);
+      const balanced = balanceRoomsAcrossDivisions(nextExpert, nextBeginner);
+      return {
+        ...prev,
+        isDemo: false,
+        divisions: {
+          expert: balanced.expert,
+          beginner: balanced.beginner,
+        },
+      };
+    });
+    setSelectedRoundIdx({ expert: 0, beginner: 0 });
     setTab('pairings');
   };
 
@@ -261,6 +293,7 @@ export function AdminConsole({ state, onUpdateState }: AdminConsoleProps) {
         seed: nextSeed,
         checkedIn: false,
         checkedInDay2: false,
+        roundCheckIn: { 1: false, 2: false, 3: false, 4: false },
         withdrawn: false,
       };
       return { ...div, players: [...div.players, newP] };
@@ -293,6 +326,7 @@ export function AdminConsole({ state, onUpdateState }: AdminConsoleProps) {
           seed: seed++,
           checkedIn: false,
           checkedInDay2: false,
+          roundCheckIn: { 1: false, 2: false, 3: false, 4: false },
           withdrawn: false,
         };
       });
@@ -369,12 +403,15 @@ export function AdminConsole({ state, onUpdateState }: AdminConsoleProps) {
     const latestDone = rounds.length === 0 || isRoundCompleted(latestRound);
     const breakSize = getTargetBreakSize(div);
 
-    const needsDay2CheckIn = prelims.length === 2 && !div.checkInDay2Finalized;
+    const finalizedRounds = div.finalizedCheckInRounds ?? [];
+    const viewingRoundNum = currentRound?.stage === 'PRELIM' ? currentRound.number : 0;
+    const needsRoundCheckIn =
+      viewingRoundNum >= 2 && viewingRoundNum <= 4 && !finalizedRounds.includes(viewingRoundNum);
 
     let nextButtonLabel = 'Pair Round 1';
     if (rounds.length > 0) {
-      if (needsDay2CheckIn) {
-        nextButtonLabel = 'Day 2 Check-In (Before R3) →';
+      if (needsRoundCheckIn) {
+        nextButtonLabel = `Round ${viewingRoundNum} Check-In →`;
       } else if (prelims.length < div.swissRoundCount && koRounds.length === 0) {
         nextButtonLabel = `Generate Round ${prelims.length + 1}`;
       } else if (koRounds.length === 0) {
@@ -435,10 +472,13 @@ export function AdminConsole({ state, onUpdateState }: AdminConsoleProps) {
             {nextButtonLabel !== 'Tournament Complete' && (
               <button
                 className="btn btn-sm btn-primary"
-                disabled={div.players.filter(isPlayerActive).length < 2 || (rounds.length > 0 && !latestDone)}
+                disabled={
+                  !needsRoundCheckIn &&
+                  (div.players.filter(isPlayerActive).length < 2 || (rounds.length > 0 && !latestDone))
+                }
                 onClick={() => {
-                  if (needsDay2CheckIn) {
-                    setCheckInDay(2);
+                  if (needsRoundCheckIn) {
+                    setCheckInRound(viewingRoundNum as 1 | 2 | 3 | 4);
                     setTab('checkin');
                   } else {
                     handleGenerateNext(div.id);
@@ -742,24 +782,29 @@ export function AdminConsole({ state, onUpdateState }: AdminConsoleProps) {
   };
 
   const renderDivisionCheckIn = (div: DivisionState) => {
-    const prelimCount = getPrelimRounds(div).length;
-    const isDay2 = checkInDay === 2;
-    const day1Count = div.players.filter((p) => p.checkedIn !== false).length;
-    const bothDaysCount = div.players.filter(
-      (p) => p.checkedIn !== false && p.checkedInDay2 !== false && !p.withdrawn
+    const isRound1 = checkInRound === 1;
+    const finalizedRounds = div.finalizedCheckInRounds ?? [];
+    const r1Done = getPrelimRounds(div).length > 0 || finalizedRounds.includes(1);
+    const alreadyFinalizedThisRound = finalizedRounds.includes(checkInRound);
+
+    // R1 absentees never appear in R2, R3, R4 check-in rosters
+    const roster = isRound1
+      ? div.players
+      : div.players.filter((p) => !p.withdrawn && (p.roundCheckIn?.[1] ?? p.checkedIn) !== false);
+
+    const checkedInCount = roster.filter((p) =>
+      isRound1 ? (p.roundCheckIn?.[1] ?? p.checkedIn) !== false : (p.roundCheckIn?.[checkInRound] ?? false)
     ).length;
-    const activeCheckInCount = isDay2 ? bothDaysCount : day1Count;
-    const totalCount = div.players.length;
-    const breakSize = computeBreakSize(activeCheckInCount);
-    const pct = activeCheckInCount > 0 ? Math.round((breakSize / activeCheckInCount) * 100) : 0;
-    const totalBoards = Math.ceil(activeCheckInCount / 2);
-    const rooms = div.rooms?.length ? div.rooms : div.id === 'expert' ? ['Room 1'] : ['Room 2', 'Room 3'];
-    const room1Boards = rooms.length === 1 ? totalBoards : Math.ceil(totalBoards / 2);
-    const room2Boards = totalBoards - room1Boards;
-    const locked = isDay2 ? prelimCount >= 3 || prelimCount < 2 : prelimCount > 0;
+    const totalCount = roster.length;
+    const breakSize = computeBreakSize(
+      div.players.filter((p) => !p.withdrawn && (p.roundCheckIn?.[1] ?? p.checkedIn) !== false).length
+    );
+    const pct = totalCount > 0 ? Math.round((breakSize / Math.max(1, totalCount)) * 100) : 0;
+
+    const locked = isRound1 ? r1Done : !r1Done || alreadyFinalizedThisRound;
 
     const q = checkInSearch.trim().toLowerCase();
-    const filteredPlayers = div.players.filter(
+    const filteredPlayers = roster.filter(
       (p) => !q || p.name.toLowerCase().includes(q) || p.classRoom.toLowerCase().includes(q)
     );
 
@@ -769,41 +814,41 @@ export function AdminConsole({ state, onUpdateState }: AdminConsoleProps) {
           <div className="panel-title">
             <span className={`zone-dot ${div.id}`} />
             <span>
-              {div.name} — {isDay2 ? 'Day 2 Check-In (Before R3)' : 'Day 1 Check-In (Before R1)'}
+              {div.name} — Round {checkInRound} Check-In
             </span>
             <span className="admin-badge mono">
-              {isDay2 ? `${bothDaysCount}/${day1Count} both days` : `${day1Count}/${totalCount} checked in`}
+              {checkedInCount}/{totalCount} checked in
             </span>
           </div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             <button
               className="btn btn-sm"
               disabled={locked || totalCount === 0}
-              onClick={() => handleSetAllCheckIn(div.id, true, checkInDay)}
+              onClick={() => handleSetAllCheckIn(div.id, true, checkInRound)}
             >
               Check In All
             </button>
             <button
               className="btn btn-sm"
               disabled={locked || totalCount === 0}
-              onClick={() => handleSetAllCheckIn(div.id, false, checkInDay)}
+              onClick={() => handleSetAllCheckIn(div.id, false, checkInRound)}
             >
               Clear All
             </button>
             <button
               className="btn btn-sm btn-primary"
-              disabled={locked || activeCheckInCount < 2}
-              onClick={() => handleFinalizeCheckInAndDraw(div.id, checkInDay)}
+              disabled={locked || (isRound1 && checkedInCount < 2)}
+              onClick={() => handleFinalizeCheckInAndDraw(div.id, checkInRound)}
             >
-              {isDay2
-                ? prelimCount < 2
-                  ? 'Finish R1–R2 First'
-                  : prelimCount >= 3
-                    ? 'R3 Draw Generated'
-                    : 'Finalize Day 2 & Generate R3'
-                : prelimCount > 0
-                  ? 'R1 Draw Generated'
-                  : 'Finalize & Generate R1 Draw'}
+              {isRound1
+                ? r1Done
+                  ? '4-Round Draws Generated'
+                  : 'Finalize R1 & Generate 4 Draws'
+                : !r1Done
+                  ? 'Finalize R1 First'
+                  : alreadyFinalizedThisRound
+                    ? `R${checkInRound} Check-In Finalized`
+                    : `Finalize R${checkInRound} (Forfeit Absentees)`}
             </button>
           </div>
         </div>
@@ -822,61 +867,27 @@ export function AdminConsole({ state, onUpdateState }: AdminConsoleProps) {
           }}
         >
           <div>
-            <strong>
-              {isDay2 ? 'Break (Both Days, ~35% power of 2):' : 'Break (~35%, power of 2):'}
-            </strong>{' '}
+            <strong>Break (~35%, power of 2):</strong>{' '}
             <span className="mono" style={{ fontWeight: 700, color: '#111827' }}>
-              {breakSize > 0
-                ? `Top ${breakSize} (${pct}% of ${activeCheckInCount})`
-                : 'Need 2+ checked in'}
+              {breakSize > 0 ? `Top ${breakSize} (${pct}%)` : 'Need 2+ checked in'}
             </span>
           </div>
           <div style={{ color: '#4b5563' }}>
-            <strong>{rooms.length === 1 ? 'Room:' : '2-Room Split:'}</strong>{' '}
+            <strong>Room Assignment:</strong>{' '}
             <span className="mono">
-              {rooms.length === 1
-                ? `${rooms[0]} (${totalBoards} bds)`
-                : `${rooms[0]} (${room1Boards} bds) • ${rooms[1]} (${room2Boards} bds)`}
+              {div.id === 'expert'
+                ? 'All Experts in Room 1'
+                : 'Balanced across Room 1 & Room 2'}
             </span>
           </div>
-        </div>
-
-        <div
-          style={{
-            padding: '8px 16px',
-            borderBottom: '1px solid #e5e7eb',
-            display: 'flex',
-            gap: 8,
-            alignItems: 'center',
-            background: '#ffffff',
-          }}
-        >
-          <span style={{ fontSize: 12, color: '#6b7280', fontWeight: 600 }}>
-            {rooms.length === 1 ? 'Room:' : 'Rooms:'}
-          </span>
-          {rooms.map((rName, rIdx) => (
-            <input
-              key={rIdx}
-              className="input"
-              style={{ flex: 1, fontSize: 12 }}
-              value={rName}
-              disabled={locked}
-              onChange={(e) =>
-                updateDivision(div.id, (d) => {
-                  const nextRooms = [...(d.rooms?.length ? d.rooms : rooms)];
-                  nextRooms[rIdx] = e.target.value;
-                  return { ...d, rooms: nextRooms };
-                })
-              }
-              placeholder={`Room ${rIdx + 1} Name`}
-            />
-          ))}
         </div>
 
         <div style={{ maxHeight: 420, overflowY: 'auto' }}>
           {filteredPlayers.length === 0 ? (
             <div style={{ padding: 24, textAlign: 'center', color: '#6b7280', fontSize: 13 }}>
-              No contestants in {div.name} yet. Add players in Players & Setup first.
+              {isRound1
+                ? `No contestants in ${div.name} yet. Add players in Players & Setup first.`
+                : `No Round 1 attendees in ${div.name} yet. Finalize Round 1 Check-In first.`}
             </div>
           ) : (
             <table className="match-table">
@@ -885,45 +896,36 @@ export function AdminConsole({ state, onUpdateState }: AdminConsoleProps) {
                   <th style={{ width: 40 }}>#</th>
                   <th>Contestant</th>
                   <th style={{ width: 70 }}>Class</th>
-                  <th style={{ width: 150, textAlign: 'right' }}>
-                    {isDay2 ? 'Day 2 Check-In' : 'Day 1 Check-In'}
-                  </th>
+                  <th style={{ width: 150, textAlign: 'right' }}>Round {checkInRound} Check-In</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredPlayers.map((p, idx) => {
-                  const absentDay1 = isDay2 && p.checkedIn === false;
-                  const isIn = isDay2 ? !absentDay1 && p.checkedInDay2 !== false : p.checkedIn !== false;
+                  const isIn = isRound1
+                    ? (p.roundCheckIn?.[1] ?? p.checkedIn) !== false
+                    : (p.roundCheckIn?.[checkInRound] ?? false);
                   return (
                     <tr
                       key={p.id}
                       style={{
                         background: isIn ? '#f0fdf4' : undefined,
-                        opacity: absentDay1 ? 0.45 : 1,
                       }}
                     >
                       <td className="mono">{idx + 1}</td>
-                      <td className="player-cell-name">
-                        {p.name}
-                        {absentDay1 && (
-                          <span style={{ fontSize: 11, color: '#b91c1c', marginLeft: 6 }}>
-                            (Absent Day 1)
-                          </span>
-                        )}
-                      </td>
+                      <td className="player-cell-name">{p.name}</td>
                       <td className="mono">{p.classRoom}</td>
                       <td style={{ textAlign: 'right' }}>
                         <button
                           className={`btn btn-sm ${isIn ? 'btn-primary' : ''}`}
-                          disabled={locked || absentDay1}
-                          onClick={() => handleToggleCheckIn(div.id, p.id, checkInDay)}
+                          disabled={locked}
+                          onClick={() => handleToggleCheckIn(div.id, p.id, checkInRound)}
                           style={
                             isIn
                               ? { background: '#15803d', borderColor: '#15803d', color: '#ffffff' }
                               : undefined
                           }
                         >
-                          {absentDay1 ? 'Ineligible' : isIn ? '✓ Present' : 'Check In'}
+                          {isIn ? '✓ Present' : 'Check In'}
                         </button>
                       </td>
                     </tr>
@@ -1182,23 +1184,27 @@ export function AdminConsole({ state, onUpdateState }: AdminConsoleProps) {
             <div className="admin-toolbar">
               <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
                 <div className="remote-pills">
-                  <button
-                    className={`remote-pill ${checkInDay === 1 ? 'active' : ''}`}
-                    onClick={() => setCheckInDay(1)}
-                  >
-                    Day 1 Check-In (Before R1)
-                  </button>
-                  <button
-                    className={`remote-pill ${checkInDay === 2 ? 'active' : ''}`}
-                    onClick={() => setCheckInDay(2)}
-                  >
-                    Day 2 Check-In (Before R3)
-                  </button>
+                  {([1, 2, 3, 4] as const).map((rNum) => (
+                    <button
+                      key={rNum}
+                      className={`remote-pill ${checkInRound === rNum ? 'active' : ''}`}
+                      onClick={() => setCheckInRound(rNum)}
+                    >
+                      Round {rNum} Check-In
+                    </button>
+                  ))}
                 </div>
+                {checkInRound === 1 &&
+                  getPrelimRounds(state.divisions.expert).length === 0 &&
+                  getPrelimRounds(state.divisions.beginner).length === 0 && (
+                    <button className="btn btn-sm btn-primary" onClick={handleFinalizeBothRound1}>
+                      Finalize Both & Generate All 4 Draws
+                    </button>
+                  )}
                 <span style={{ fontSize: 12, color: '#4b5563' }}>
-                  {checkInDay === 1
-                    ? 'Day 1 check-in generates Round 1 & 2 across 2 rooms.'
-                    : 'Only players present on BOTH Day 1 & Day 2 can break (~35% power of 2).'}
+                  {checkInRound === 1
+                    ? 'R1 absentees are permanently removed. Finalizing generates all 4 random draws (2W/2B) & balances Room 1 / Room 2.'
+                    : `R${checkInRound} absentees receive an immediate loss for R${checkInRound} only and can still play later rounds.`}
                 </span>
               </div>
               <div style={{ position: 'relative' }}>
@@ -1255,10 +1261,7 @@ export function AdminConsole({ state, onUpdateState }: AdminConsoleProps) {
                   >
                     All Rooms
                   </button>
-                  {[
-                    ...(state.divisions.expert.rooms ?? ['Room 1']),
-                    ...(state.divisions.beginner.rooms ?? ['Room 2', 'Room 3']),
-                  ].map((rm) => (
+                  {['Room 1', 'Room 2'].map((rm) => (
                     <button
                       key={rm}
                       className={`remote-pill ${roomFilter === rm ? 'active' : ''}`}

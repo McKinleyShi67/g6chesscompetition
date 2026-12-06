@@ -55,6 +55,7 @@ function buildPlayers(division: DivisionId, roster: Array<[string, string]>, che
     seed: idx + 1,
     checkedIn,
     checkedInDay2: checkedIn,
+    roundCheckIn: { 1: checkedIn, 2: checkedIn, 3: checkedIn, 4: checkedIn },
     withdrawn: false,
   }));
 }

@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vitest';
 import type { DivisionState, Player } from '../types/tournament';
 import {
   applyMatchResultWithRules,
+  balanceRoomsAcrossDivisions,
   computeBreakSize,
   computePodium,
   computeStandings,
   createEmptyDivision,
   finalizeCheckIn,
   finalizeDay2CheckIn,
+  finalizeRoundCheckIn,
   generateFinalRound,
   generateInitialKnockoutRound,
   generateNextKnockoutRound,
@@ -227,14 +229,14 @@ describe('G6 Chess Tournament Engine', () => {
       }
     }
 
-    // Beginner splits evenly into Room 2 & Room 3
+    // Beginner splits evenly into Room 1 & Room 2 when standalone
     const bDiv = finalizeCheckIn({
       ...createEmptyDivision('beginner'),
       players: makePlayers(16, 'beginner'),
     });
     const bR1 = generateNextPrelimRound(bDiv)!;
+    expect(bR1.matches.filter((m) => m.roomName === 'Room 1')).toHaveLength(4);
     expect(bR1.matches.filter((m) => m.roomName === 'Room 2')).toHaveLength(4);
-    expect(bR1.matches.filter((m) => m.roomName === 'Room 3')).toHaveLength(4);
 
     const qf = generateInitialKnockoutRound(div)!;
     expect(qf.stage).toBe('KNOCKOUT');
@@ -306,5 +308,68 @@ describe('G6 Chess Tournament Engine', () => {
     expect(koPlayerIds).not.toContain('beginner-p2');
     expect(koPlayerIds).not.toContain('beginner-p3');
     expect(koPlayerIds).not.toContain('beginner-p4');
+  });
+
+  it('generates all 4 random rounds with exact 2W/2B per player, balances 2 rooms (Experts in Room 1 + Beginners mixed), and handles per-round check-in forfeits', () => {
+    const ePlayers = makePlayers(8, 'expert').map((p, idx) => ({
+      ...p,
+      checkedIn: idx < 6, // 6 checked in (3 boards), 2 absent in R1
+      roundCheckIn: { 1: idx < 6, 2: idx < 5, 3: idx < 6, 4: idx < 6 }, // p6 misses R2 but returns R3 & R4
+    }));
+    const bPlayers = makePlayers(14, 'beginner').map((p) => ({
+      ...p,
+      checkedIn: true, // 14 checked in (7 boards)
+      roundCheckIn: { 1: true, 2: true, 3: true, 4: true },
+    }));
+
+    let expert = finalizeRoundCheckIn({ ...createEmptyDivision('expert'), players: ePlayers }, 1);
+    let beginner = finalizeRoundCheckIn({ ...createEmptyDivision('beginner'), players: bPlayers }, 1);
+
+    expect(expert.rounds).toHaveLength(4);
+    expect(beginner.rounds).toHaveLength(4);
+
+    // R1 absentees (p7, p8) are permanently withdrawn
+    expect(expert.players.find((p) => p.id === 'expert-p7')?.withdrawn).toBe(true);
+    expect(expert.players.find((p) => p.id === 'expert-p8')?.withdrawn).toBe(true);
+
+    // Every active player gets exact 2 White and 2 Black across the 4 rounds
+    const colorCounts = new Map<string, { w: number; b: number }>();
+    for (const r of expert.rounds) {
+      for (const m of r.matches) {
+        if (!m.blackId) continue;
+        const w = colorCounts.get(m.whiteId) ?? { w: 0, b: 0 };
+        w.w += 1;
+        colorCounts.set(m.whiteId, w);
+        const b = colorCounts.get(m.blackId) ?? { w: 0, b: 0 };
+        b.b += 1;
+        colorCounts.set(m.blackId, b);
+      }
+    }
+    for (let i = 1; i <= 6; i++) {
+      const c = colorCounts.get(`expert-p${i}`)!;
+      expect(c.w).toBe(2);
+      expect(c.b).toBe(2);
+    }
+
+    // Balance rooms: Expert has 3 boards, Beginner has 7 boards (10 total -> 5 in Room 1, 5 in Room 2)
+    const balanced = balanceRoomsAcrossDivisions(expert, beginner);
+    expert = balanced.expert;
+    beginner = balanced.beginner;
+
+    for (let i = 0; i < 4; i++) {
+      expect(expert.rounds[i].matches.every((m) => m.roomName === 'Room 1')).toBe(true);
+      expect(beginner.rounds[i].matches.filter((m) => m.roomName === 'Room 1')).toHaveLength(2);
+      expect(beginner.rounds[i].matches.filter((m) => m.roomName === 'Room 2')).toHaveLength(5);
+    }
+
+    // Round 2 check-in: expert-p6 did not check in for R2 -> immediate forfeit loss in R2 only, still active for R3/R4
+    expert = finalizeRoundCheckIn(expert, 2);
+    const r2Match = expert.rounds[1].matches.find(
+      (m) => m.whiteId === 'expert-p6' || m.blackId === 'expert-p6'
+    )!;
+    expect(
+      r2Match.whiteId === 'expert-p6' ? r2Match.result === 'B_FORFEIT_WIN' : r2Match.result === 'W_FORFEIT_WIN'
+    ).toBe(true);
+    expect(expert.players.find((p) => p.id === 'expert-p6')?.withdrawn).toBe(false);
   });
 });

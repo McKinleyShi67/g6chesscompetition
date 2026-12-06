@@ -41,6 +41,7 @@ export interface Player {
   seed: number;
   checkedIn: boolean;
   checkedInDay2: boolean;
+  roundCheckIn?: Record<number, boolean>; // rounds 1..4
   withdrawn: boolean;
   withdrawReason?: string;
 }
@@ -81,7 +82,8 @@ export interface DivisionState {
   swissRoundCount: number; // default 4
   checkInFinalized: boolean;
   checkInDay2Finalized: boolean;
-  breakSize: number; // power of 2 closest to ~35% of players present both days
+  finalizedCheckInRounds?: number[]; // rounds 1..4 finalized
+  breakSize: number; // power of 2 closest to ~35% of checked-in players
   players: Player[];
   rounds: Round[];
   tiebreakOverrides: string[]; // optional player IDs for manual cutoff tie resolution
