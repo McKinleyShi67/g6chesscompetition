@@ -53,8 +53,8 @@ export default function App() {
   const [authChecked, setAuthChecked] = useState(projectorMode);
   const [authProtected, setAuthProtected] = useState(false);
   const [authorized, setAuthorized] = useState(projectorMode);
-  const [selectedRoom, setSelectedRoom] = useState<'Room 1' | 'Room 2' | null>(null);
-  const [pendingRoom, setPendingRoom] = useState<'Room 1' | 'Room 2'>('Room 1');
+  const [selectedRoom, setSelectedRoom] = useState<'Room 1' | 'Room 2' | 'All Rooms' | null>(null);
+  const [pendingRoom, setPendingRoom] = useState<'Room 1' | 'Room 2' | 'All Rooms'>('Room 1');
   const [passcodeInput, setPasscodeInput] = useState('');
   const [authError, setAuthError] = useState('');
 
@@ -172,18 +172,22 @@ export default function App() {
             Select which room this console manages. After Round 1 Check-In, check-ins and pairings are scoped to your selected room.
           </p>
           <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-              {(['Room 1', 'Room 2'] as const).map((rm) => (
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
+              {(['Room 1', 'Room 2', 'All Rooms'] as const).map((rm) => (
                 <button
                   key={rm}
                   type="button"
                   className={`btn ${pendingRoom === rm ? 'btn-primary' : ''}`}
                   onClick={() => setPendingRoom(rm)}
-                  style={{ padding: '10px 12px', flexDirection: 'column', gap: 2 }}
+                  style={{ padding: '10px 8px', flexDirection: 'column', gap: 2 }}
                 >
                   <span>{rm}</span>
-                  <span style={{ fontSize: 11, opacity: 0.8, fontWeight: 500 }}>
-                    {rm === 'Room 1' ? 'All Experts + Beginners' : 'Beginners'}
+                  <span style={{ fontSize: 10, opacity: 0.8, fontWeight: 500 }}>
+                    {rm === 'Room 1'
+                      ? 'Experts + Beg.'
+                      : rm === 'Room 2'
+                        ? 'Beginners'
+                        : 'Full View'}
                   </span>
                 </button>
               ))}

@@ -48,7 +48,7 @@ import {
 interface AdminConsoleProps {
   state: TournamentState;
   onUpdateState: (updater: (prev: TournamentState) => TournamentState) => void;
-  selectedRoom: 'Room 1' | 'Room 2';
+  selectedRoom: 'Room 1' | 'Room 2' | 'All Rooms';
   onSwitchRoom: () => void;
 }
 
@@ -76,7 +76,9 @@ export function AdminConsole({
       : 'pairings'
   );
   const [divFilter, setDivFilter] = useState<'both' | DivisionId>('both');
-  const [roomFilter, setRoomFilter] = useState<string>(selectedRoom);
+  const [roomFilter, setRoomFilter] = useState<string>(
+    selectedRoom === 'All Rooms' ? 'all' : selectedRoom
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [checkInSearch, setCheckInSearch] = useState('');
   const [checkInRound, setCheckInRound] = useState<1 | 2 | 3 | 4>(1);
@@ -226,8 +228,10 @@ export function AdminConsole({
         }
         // Round 1 absentees never appear / never get checked in for R2-R4, and only check in players in this room
         if (p.withdrawn || (p.roundCheckIn?.[1] ?? p.checkedIn) === false) return p;
-        const pRoom = p.assignedRoom ?? (div.id === 'expert' ? 'Room 1' : selectedRoom);
-        if (pRoom !== selectedRoom) return p;
+        if (selectedRoom !== 'All Rooms') {
+          const pRoom = p.assignedRoom ?? (div.id === 'expert' ? 'Room 1' : selectedRoom);
+          if (pRoom !== selectedRoom) return p;
+        }
         return {
           ...p,
           roundCheckIn: { ...(p.roundCheckIn ?? {}), [roundNum]: checkedIn },
@@ -251,7 +255,11 @@ export function AdminConsole({
           divisions: { expert: nextExpert, beginner: nextBeginner },
         };
       }
-      const updatedDiv = finalizeRoundCheckIn(prev.divisions[divId], roundNum, selectedRoom);
+      const updatedDiv = finalizeRoundCheckIn(
+        prev.divisions[divId],
+        roundNum,
+        selectedRoom === 'All Rooms' ? undefined : selectedRoom
+      );
       return {
         ...prev,
         isDemo: false,
@@ -418,7 +426,8 @@ export function AdminConsole({
     const breakSize = getTargetBreakSize(div);
 
     const finalizedRounds = div.finalizedCheckInRounds ?? [];
-    const roomFinalizedRounds = div.finalizedRoomCheckIns?.[selectedRoom] ?? [];
+    const roomFinalizedRounds =
+      selectedRoom === 'All Rooms' ? [] : (div.finalizedRoomCheckIns?.[selectedRoom] ?? []);
     const viewingRoundNum = currentRound?.stage === 'PRELIM' ? currentRound.number : 0;
     const needsRoundCheckIn =
       viewingRoundNum >= 2 &&
@@ -451,7 +460,13 @@ export function AdminConsole({
 
     const q = searchQuery.trim().toLowerCase();
     const filteredMatches = (currentRound?.matches ?? []).filter((m) => {
-      if (currentRound?.stage === 'PRELIM' && m.roomName && m.roomName !== selectedRoom && roomFilter !== 'all') {
+      if (
+        selectedRoom !== 'All Rooms' &&
+        currentRound?.stage === 'PRELIM' &&
+        m.roomName &&
+        m.roomName !== selectedRoom &&
+        roomFilter !== 'all'
+      ) {
         return false;
       }
       if (roomFilter !== 'all' && m.roomName !== roomFilter) return false;
@@ -805,17 +820,19 @@ export function AdminConsole({
   const renderDivisionCheckIn = (div: DivisionState) => {
     const isRound1 = checkInRound === 1;
     const finalizedRounds = div.finalizedCheckInRounds ?? [];
-    const roomFinalizedRounds = div.finalizedRoomCheckIns?.[selectedRoom] ?? [];
+    const roomFinalizedRounds =
+      selectedRoom === 'All Rooms' ? [] : (div.finalizedRoomCheckIns?.[selectedRoom] ?? []);
     const r1Done = getPrelimRounds(div).length > 0 || finalizedRounds.includes(1);
     const alreadyFinalizedThisRound = isRound1
       ? r1Done
       : finalizedRounds.includes(checkInRound) || roomFinalizedRounds.includes(checkInRound);
 
-    // R1: everyone in same room. R2-R4: R1 absentees never appear, and scoped to selectedRoom!
+    // R1: everyone in same room. R2-R4: R1 absentees never appear, and scoped to selectedRoom (unless All Rooms)!
     const roster = isRound1
       ? div.players
       : div.players.filter((p) => {
           if (p.withdrawn || (p.roundCheckIn?.[1] ?? p.checkedIn) === false) return false;
+          if (selectedRoom === 'All Rooms') return true;
           const pRoom = p.assignedRoom ?? (div.id === 'expert' ? 'Room 1' : selectedRoom);
           return pRoom === selectedRoom;
         });
