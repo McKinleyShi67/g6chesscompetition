@@ -1185,7 +1185,7 @@ export function generateInitialKnockoutRound(division: DivisionState): Round | n
     number: roundNum,
     name,
     stage,
-    matches: assignRoomsToMatches(matches, division.rooms),
+    matches: assignRoomsToMatches(matches, ['Room 1']),
     createdAt: Date.now(),
   };
 }
@@ -1272,7 +1272,7 @@ export function generateNextKnockoutRound(division: DivisionState): Round | null
     number: roundNum,
     name,
     stage,
-    matches: assignRoomsToMatches(matches, division.rooms),
+    matches: assignRoomsToMatches(matches, ['Room 1']),
     createdAt: Date.now(),
   };
 }
@@ -1331,7 +1331,7 @@ export function generateFinalRound(division: DivisionState): Round | null {
     number: roundNum,
     name: 'Championship & 3rd Place',
     stage: 'FINAL',
-    matches: assignRoomsToMatches(matches, division.rooms),
+    matches: assignRoomsToMatches(matches, ['Room 1']),
     createdAt: Date.now(),
   };
 }

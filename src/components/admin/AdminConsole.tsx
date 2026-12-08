@@ -115,7 +115,11 @@ export function AdminConsole({
   }, [expertStandings, beginnerStandings]);
 
   const openProjector = () => {
-    window.open('/?view=projector', 'g6_chess_projector', 'noopener');
+    const url =
+      selectedRoom === 'All Rooms'
+        ? '/?view=projector'
+        : `/?view=projector&room=${encodeURIComponent(selectedRoom)}`;
+    window.open(url, 'g6_chess_projector', 'noopener');
   };
 
   const updateDivision = (divId: DivisionId, updater: (div: DivisionState) => DivisionState) => {

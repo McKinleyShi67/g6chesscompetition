@@ -53,7 +53,16 @@ function formatMatchScoreBadge(result: MatchResult, isKnockout: boolean): string
   }
 }
 
+type ProjectorRoom = 'All Rooms' | 'Room 1' | 'Room 2';
+
+function getInitialProjectorRoom(): ProjectorRoom {
+  const param = new URLSearchParams(window.location.search).get('room');
+  if (param === 'Room 1' || param === 'Room 2') return param;
+  return 'All Rooms';
+}
+
 export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
+  const [projectorRoom, setProjectorRoom] = useState<ProjectorRoom>(() => getInitialProjectorRoom());
   const [pageIdx, setPageIdx] = useState(0);
   const [cycleStage, setCycleStage] = useState<'PRIMARY' | 'STANDINGS'>('PRIMARY');
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -164,14 +173,23 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
     }
   };
 
-  const renderZonePairings = (div: DivisionState, perPage = 8) => {
-    const playerMap = new Map(div.players.map((p) => [p.id, p]));
+  const getActiveRoundMatches = (div: DivisionState) => {
     const selectedRound = state.projectorRound ?? 'AUTO';
     const activeRound =
       selectedRound === 'AUTO'
         ? div.rounds.find((r) => !r.matches.every(isMatchCompleted)) ?? div.rounds[div.rounds.length - 1]
         : div.rounds.find((r) => r.number === selectedRound) ?? div.rounds[div.rounds.length - 1];
-    const matches = activeRound?.matches ?? [];
+    const allMatches = activeRound?.matches ?? [];
+    const matches =
+      projectorRoom === 'All Rooms'
+        ? allMatches
+        : allMatches.filter((m) => (m.roomName || 'Room 1') === projectorRoom);
+    return { activeRound, matches };
+  };
+
+  const renderZonePairings = (div: DivisionState, perPage = 8) => {
+    const playerMap = new Map(div.players.map((p) => [p.id, p]));
+    const { activeRound, matches } = getActiveRoundMatches(div);
     const totalPages = Math.max(1, Math.ceil(matches.length / perPage));
     const currentPage = pageIdx % totalPages;
     const visible = matches.slice(currentPage * perPage, (currentPage + 1) * perPage);
@@ -482,8 +500,18 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
           <div className="proj-header-right">
             <div className="proj-live-pill">
               <span className="proj-live-dot" />
-              Live Arena
+              {projectorRoom === 'All Rooms' ? 'Live Arena' : projectorRoom}
             </div>
+            <select
+              aria-label="Projector Room"
+              className="proj-icon-btn"
+              value={projectorRoom}
+              onChange={(e) => setProjectorRoom(e.target.value as ProjectorRoom)}
+            >
+              <option value="All Rooms">All Rooms</option>
+              <option value="Room 1">Room 1</option>
+              <option value="Room 2">Room 2</option>
+            </select>
             <select
               aria-label="Projector Round"
               className="proj-icon-btn"
@@ -526,10 +554,16 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
         </header>
 
         {effectiveMode === 'LIVE_SPLIT' && (
-          <div className="proj-split-grid">
-            {renderZonePairings(state.divisions.expert, 8)}
-            {renderZonePairings(state.divisions.beginner, 8)}
-          </div>
+          projectorRoom !== 'All Rooms' && getActiveRoundMatches(state.divisions.expert).matches.length === 0 ? (
+            <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
+              {renderZonePairings(state.divisions.beginner, 12)}
+            </div>
+          ) : (
+            <div className="proj-split-grid">
+              {renderZonePairings(state.divisions.expert, 8)}
+              {renderZonePairings(state.divisions.beginner, 8)}
+            </div>
+          )
         )}
 
         {effectiveMode === 'EXPERT_ONLY' && (
