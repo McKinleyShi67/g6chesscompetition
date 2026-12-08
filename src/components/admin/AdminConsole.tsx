@@ -386,6 +386,45 @@ export function AdminConsole({
     }));
   };
 
+  const handleResetCheckInAndDraws = () => {
+    if (
+      !window.confirm(
+        'Reset all check-ins, draws, and results? Your registered players, rooms, and tournament setup will be kept.'
+      )
+    ) {
+      return;
+    }
+    const resetDiv = (div: DivisionState): DivisionState => ({
+      ...div,
+      checkInFinalized: false,
+      checkInDay2Finalized: false,
+      finalizedCheckInRounds: [],
+      finalizedRoomCheckIns: {},
+      breakSize: 0,
+      tiebreakOverrides: [],
+      rounds: [],
+      players: div.players.map((p) => ({
+        ...p,
+        checkedIn: false,
+        checkedInDay2: false,
+        roundCheckIn: { 1: false, 2: false, 3: false, 4: false },
+        assignedRoom: undefined,
+        withdrawn: false,
+        withdrawReason: undefined,
+      })),
+    });
+
+    onUpdateState((prev) => ({
+      ...prev,
+      divisions: {
+        expert: resetDiv(prev.divisions.expert),
+        beginner: resetDiv(prev.divisions.beginner),
+      },
+    }));
+    setSelectedRoundIdx({ expert: null, beginner: null });
+    setTab('checkin');
+  };
+
   const handleExportJson = () => {
     const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -1450,6 +1489,13 @@ export function AdminConsole({
           <>
             <div className="admin-toolbar">
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  className="btn btn-sm btn-danger"
+                  onClick={handleResetCheckInAndDraws}
+                  title="Clear check-in, pairings, and results while keeping all players & setup"
+                >
+                  Reset Check-In & Draws (Keep Players)
+                </button>
                 <button
                   className="btn btn-sm"
                   onClick={() => onUpdateState(() => createEmptyTournament())}
