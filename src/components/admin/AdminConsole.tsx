@@ -1211,7 +1211,8 @@ export function AdminConsole({
               Settings on your Mac. Go to Displays. Click on the other display other than the
               Built-in Display. Go to the first line. Use as: Choose &quot;Extended display&quot;.
               Go back to the sole page containing the Projector tab. Drag to the right side of
-              your screen in one fast motion. The page should appear on the projector. Resize it to
+              your screen in one fast motion, making sure your mouse goes hard against the edge of
+              the screen. The page should appear on the projector. Resize it to
               fill the screen, or just click the green button. Bring your mouse to the left side of
               the projector display to bring it back to your own Mac screen.
             </div>
