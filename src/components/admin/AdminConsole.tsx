@@ -81,7 +81,6 @@ export function AdminConsole({
   );
   const [searchQuery, setSearchQuery] = useState('');
   const [checkInSearch, setCheckInSearch] = useState('');
-  const [checkInRound, setCheckInRound] = useState<1 | 2 | 3 | 4>(1);
   const [selectedRoundIdx, setSelectedRoundIdx] = useState<Record<DivisionId, number | null>>({
     expert: null,
     beginner: null,
@@ -425,21 +424,9 @@ export function AdminConsole({
     const latestDone = rounds.length === 0 || isRoundCompleted(latestRound);
     const breakSize = getTargetBreakSize(div);
 
-    const finalizedRounds = div.finalizedCheckInRounds ?? [];
-    const roomFinalizedRounds =
-      selectedRoom === 'All Rooms' ? [] : (div.finalizedRoomCheckIns?.[selectedRoom] ?? []);
-    const viewingRoundNum = currentRound?.stage === 'PRELIM' ? currentRound.number : 0;
-    const needsRoundCheckIn =
-      viewingRoundNum >= 2 &&
-      viewingRoundNum <= 4 &&
-      !finalizedRounds.includes(viewingRoundNum) &&
-      !roomFinalizedRounds.includes(viewingRoundNum);
-
     let nextButtonLabel = 'Pair Round 1';
     if (rounds.length > 0) {
-      if (needsRoundCheckIn) {
-        nextButtonLabel = `Round ${viewingRoundNum} Check-In →`;
-      } else if (prelims.length < div.swissRoundCount && koRounds.length === 0) {
+      if (prelims.length < div.swissRoundCount && koRounds.length === 0) {
         nextButtonLabel = `Generate Round ${prelims.length + 1}`;
       } else if (koRounds.length === 0) {
         const stageLabel =
@@ -509,17 +496,9 @@ export function AdminConsole({
               <button
                 className="btn btn-sm btn-primary"
                 disabled={
-                  !needsRoundCheckIn &&
-                  (div.players.filter(isPlayerActive).length < 2 || (rounds.length > 0 && !latestDone))
+                  div.players.filter(isPlayerActive).length < 2 || (rounds.length > 0 && !latestDone)
                 }
-                onClick={() => {
-                  if (needsRoundCheckIn) {
-                    setCheckInRound(viewingRoundNum as 1 | 2 | 3 | 4);
-                    setTab('checkin');
-                  } else {
-                    handleGenerateNext(div.id);
-                  }
-                }}
+                onClick={() => handleGenerateNext(div.id)}
               >
                 {nextButtonLabel}
               </button>
@@ -827,39 +806,18 @@ export function AdminConsole({
   };
 
   const renderDivisionCheckIn = (div: DivisionState) => {
-    const isRound1 = checkInRound === 1;
     const finalizedRounds = div.finalizedCheckInRounds ?? [];
-    const roomFinalizedRounds =
-      selectedRoom === 'All Rooms' ? [] : (div.finalizedRoomCheckIns?.[selectedRoom] ?? []);
     const r1Done = getPrelimRounds(div).length > 0 || finalizedRounds.includes(1);
-    const alreadyFinalizedThisRound = isRound1
-      ? r1Done
-      : finalizedRounds.includes(checkInRound) || roomFinalizedRounds.includes(checkInRound);
+    const roster = div.players;
 
-    // R1: everyone in same room. R2-R4: R1 absentees never appear, and scoped to selectedRoom (unless All Rooms)!
-    const roster = isRound1
-      ? div.players
-      : div.players.filter((p) => {
-          if (p.withdrawn || (p.roundCheckIn?.[1] ?? p.checkedIn) === false) return false;
-          if (selectedRoom === 'All Rooms') return true;
-          const pRoom = p.assignedRoom ?? (div.id === 'expert' ? 'Room 1' : selectedRoom);
-          return pRoom === selectedRoom;
-        });
-
-    if (!isRound1 && roster.length === 0 && div.id === 'expert' && selectedRoom === 'Room 2') {
-      return null;
-    }
-
-    const checkedInCount = roster.filter((p) =>
-      isRound1 ? (p.roundCheckIn?.[1] ?? p.checkedIn) !== false : (p.roundCheckIn?.[checkInRound] ?? false)
-    ).length;
+    const checkedInCount = roster.filter((p) => (p.roundCheckIn?.[1] ?? p.checkedIn) !== false).length;
     const totalCount = roster.length;
     const breakSize = computeBreakSize(
       div.players.filter((p) => !p.withdrawn && (p.roundCheckIn?.[1] ?? p.checkedIn) !== false).length
     );
     const pct = totalCount > 0 ? Math.round((breakSize / Math.max(1, totalCount)) * 100) : 0;
 
-    const locked = isRound1 ? r1Done : !r1Done || alreadyFinalizedThisRound;
+    const locked = r1Done;
 
     const q = checkInSearch.trim().toLowerCase();
     const filteredPlayers = roster.filter((p) => {
@@ -877,9 +835,7 @@ export function AdminConsole({
         <div className="panel-header">
           <div className="panel-title">
             <span className={`zone-dot ${div.id}`} />
-            <span>
-              {div.name} — Round {checkInRound} Check-In
-            </span>
+            <span>{div.name} — Round 1 Check-In</span>
             <span className="admin-badge mono">
               {checkedInCount}/{totalCount} checked in
             </span>
@@ -888,31 +844,23 @@ export function AdminConsole({
             <button
               className="btn btn-sm"
               disabled={locked || totalCount === 0}
-              onClick={() => handleSetAllCheckIn(div.id, true, checkInRound)}
+              onClick={() => handleSetAllCheckIn(div.id, true, 1)}
             >
               Check In All
             </button>
             <button
               className="btn btn-sm"
               disabled={locked || totalCount === 0}
-              onClick={() => handleSetAllCheckIn(div.id, false, checkInRound)}
+              onClick={() => handleSetAllCheckIn(div.id, false, 1)}
             >
               Clear All
             </button>
             <button
               className="btn btn-sm btn-primary"
-              disabled={locked || (isRound1 && checkedInCount < 2)}
-              onClick={() => handleFinalizeCheckInAndDraw(div.id, checkInRound)}
+              disabled={locked || checkedInCount < 2}
+              onClick={() => handleFinalizeCheckInAndDraw(div.id, 1)}
             >
-              {isRound1
-                ? r1Done
-                  ? '4-Round Draws Generated'
-                  : 'Finalize R1 & Generate 4 Draws'
-                : !r1Done
-                  ? 'Finalize R1 First'
-                  : alreadyFinalizedThisRound
-                    ? `R${checkInRound} Check-In Finalized`
-                    : `Finalize R${checkInRound} (Forfeit Absentees)`}
+              {r1Done ? '4-Round Draws Generated' : 'Finalize R1 & Generate 4 Draws'}
             </button>
           </div>
         </div>
@@ -949,9 +897,7 @@ export function AdminConsole({
         <div style={{ maxHeight: 420, overflowY: 'auto' }}>
           {filteredPlayers.length === 0 ? (
             <div style={{ padding: 24, textAlign: 'center', color: '#6b7280', fontSize: 13 }}>
-              {isRound1
-                ? `No contestants in ${div.name} yet. Add players in Players & Setup first.`
-                : `No Round 1 attendees in ${div.name} yet. Finalize Round 1 Check-In first.`}
+              No contestants in {div.name} yet. Add players in Players & Setup first.
             </div>
           ) : (
             <table className="match-table">
@@ -960,14 +906,12 @@ export function AdminConsole({
                   <th style={{ width: 40 }}>#</th>
                   <th>Contestant</th>
                   <th style={{ width: 70 }}>Class</th>
-                  <th style={{ width: 150, textAlign: 'right' }}>Round {checkInRound} Check-In</th>
+                  <th style={{ width: 150, textAlign: 'right' }}>Round 1 Check-In</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredPlayers.map((p, idx) => {
-                  const isIn = isRound1
-                    ? (p.roundCheckIn?.[1] ?? p.checkedIn) !== false
-                    : (p.roundCheckIn?.[checkInRound] ?? false);
+                  const isIn = (p.roundCheckIn?.[1] ?? p.checkedIn) !== false;
                   return (
                     <tr
                       key={p.id}
@@ -982,7 +926,7 @@ export function AdminConsole({
                         <button
                           className={`btn btn-sm ${isIn ? 'btn-primary' : ''}`}
                           disabled={locked}
-                          onClick={() => handleToggleCheckIn(div.id, p.id, checkInRound)}
+                          onClick={() => handleToggleCheckIn(div.id, p.id, 1)}
                           style={
                             isIn
                               ? { background: '#15803d', borderColor: '#15803d', color: '#ffffff' }
@@ -1276,28 +1220,14 @@ export function AdminConsole({
           <>
             <div className="admin-toolbar">
               <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-                <div className="remote-pills">
-                  {([1, 2, 3, 4] as const).map((rNum) => (
-                    <button
-                      key={rNum}
-                      className={`remote-pill ${checkInRound === rNum ? 'active' : ''}`}
-                      onClick={() => setCheckInRound(rNum)}
-                    >
-                      Round {rNum} Check-In
-                    </button>
-                  ))}
-                </div>
-                {checkInRound === 1 &&
-                  getPrelimRounds(state.divisions.expert).length === 0 &&
+                {getPrelimRounds(state.divisions.expert).length === 0 &&
                   getPrelimRounds(state.divisions.beginner).length === 0 && (
                     <button className="btn btn-sm btn-primary" onClick={handleFinalizeBothRound1}>
                       Finalize Both & Generate All 4 Draws
                     </button>
                   )}
                 <span style={{ fontSize: 12, color: '#4b5563' }}>
-                  {checkInRound === 1
-                    ? 'R1 absentees are permanently removed. Finalizing generates all 4 random draws (2W/2B) & balances Room 1 / Room 2.'
-                    : `R${checkInRound} absentees receive an immediate loss for R${checkInRound} only and can still play later rounds.`}
+                  R1 absentees are permanently removed. Finalizing generates all 4 random draws (2W/2B) & balances Room 1 / Room 2.
                 </span>
               </div>
               <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
