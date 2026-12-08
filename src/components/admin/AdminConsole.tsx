@@ -81,6 +81,7 @@ export function AdminConsole({
   );
   const [searchQuery, setSearchQuery] = useState('');
   const [checkInSearch, setCheckInSearch] = useState('');
+  const [showProjectorGuide, setShowProjectorGuide] = useState(false);
   const [selectedRoundIdx, setSelectedRoundIdx] = useState<Record<DivisionId, number | null>>({
     expert: null,
     beginner: null,
@@ -1171,10 +1172,50 @@ export function AdminConsole({
           </button>
         </div>
 
-        <div className="admin-header-actions">
+        <div className="admin-header-actions" style={{ position: 'relative' }}>
+          <button
+            className="btn btn-sm"
+            onClick={() => setShowProjectorGuide((v) => !v)}
+            title="How to display Projector View on a classroom projector"
+          >
+            {showProjectorGuide ? 'Hide Guide' : '? How to Project'}
+          </button>
           <button className="btn btn-primary" onClick={openProjector}>
             Open Projector View <ExternalLink size={14} />
           </button>
+          {showProjectorGuide && (
+            <div
+              style={{
+                position: 'absolute',
+                top: '100%',
+                right: 0,
+                marginTop: 8,
+                width: 360,
+                maxWidth: '90vw',
+                background: '#ffffff',
+                border: '1px solid #d1d5db',
+                borderRadius: 8,
+                padding: '12px 14px',
+                boxShadow: '0 10px 25px rgba(0, 0, 0, 0.12)',
+                fontSize: 12,
+                lineHeight: 1.55,
+                color: '#374151',
+                zIndex: 50,
+              }}
+            >
+              <div style={{ fontWeight: 700, color: '#111827', marginBottom: 6 }}>
+                How to Put on Projector (Mac)
+              </div>
+              Click &quot;Open Projector View&quot;. It will open another tab. Click and hold on
+              that tab, then drag it out into a new page. Then, go to the application System
+              Settings on your Mac. Go to Displays. Click on the other display other than the
+              Built-in Display. Go to the first line. Use as: Choose &quot;Extended display&quot;.
+              Go back to the sole page containing the Projector tab. Drag to the right side of
+              your screen in one fast motion. The page should appear on the projector. Resize it to
+              fill the screen, or just click the green button. Bring your mouse to the left side of
+              the projector display to bring it back to your own Mac screen.
+            </div>
+          )}
         </div>
       </header>
 
