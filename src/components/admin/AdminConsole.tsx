@@ -169,6 +169,7 @@ export function AdminConsole({
       const round = div.rounds.find((r) => r.id === roundId);
       if (!round) return div;
       for (const m of round.matches) {
+        if (selectedRoom !== 'All Rooms' && m.roomName && m.roomName !== selectedRoom) continue;
         if (m.result === 'PENDING' && m.blackId) {
           next = applyMatchResultWithRules(next, roundId, m.id, 'DRAW');
         }
@@ -408,10 +409,19 @@ export function AdminConsole({
     e.target.value = '';
   };
 
+  const isRoundCompletedForRoom = (round: Round | undefined): boolean => {
+    if (!round || round.matches.length === 0) return false;
+    if (selectedRoom === 'All Rooms' || round.stage !== 'PRELIM') {
+      return isRoundCompleted(round);
+    }
+    const roomMatches = round.matches.filter((m) => m.roomName === selectedRoom);
+    return roomMatches.length === 0 || roomMatches.every(isMatchCompleted);
+  };
+
   const renderDivisionPairings = (div: DivisionState) => {
     const playerMap = new Map(div.players.map((p) => [p.id, p]));
     const rounds = div.rounds;
-    const firstIncompleteIdx = rounds.findIndex((r) => !isRoundCompleted(r));
+    const firstIncompleteIdx = rounds.findIndex((r) => !isRoundCompletedForRoom(r));
     const maxUnlockedIdx = firstIncompleteIdx >= 0 ? firstIncompleteIdx : Math.max(0, rounds.length - 1);
     const rawIdx =
       selectedRoundIdx[div.id] !== null && selectedRoundIdx[div.id]! < rounds.length
@@ -419,14 +429,13 @@ export function AdminConsole({
         : maxUnlockedIdx;
     const activeIdx = Math.min(rawIdx, maxUnlockedIdx);
     const currentRound = activeIdx >= 0 ? rounds[activeIdx] : undefined;
-    const currentRoundDone = isRoundCompleted(currentRound);
+    const currentRoundDone = isRoundCompletedForRoom(currentRound);
     const hasNextExistingRound = activeIdx >= 0 && activeIdx + 1 < rounds.length;
 
     const prelims = getPrelimRounds(div);
     const koRounds = getKnockoutRounds(div);
     const hasFinal = rounds.some((r) => r.stage === 'FINAL');
-    const latestRound = rounds[rounds.length - 1];
-    const latestDone = rounds.length === 0 || isRoundCompleted(latestRound);
+    const allRoundsDone = rounds.length === 0 || rounds.every(isRoundCompleted);
     const breakSize = getTargetBreakSize(div);
 
     let nextButtonLabel = 'Pair Round 1';
@@ -469,9 +478,7 @@ export function AdminConsole({
       return m.boardLabel.toLowerCase().includes(q) || wName.includes(q) || bName.includes(q) || rName.includes(q);
     });
 
-    const completedCount = currentRound
-      ? currentRound.matches.filter(isMatchCompleted).length
-      : 0;
+    const completedCount = filteredMatches.filter(isMatchCompleted).length;
 
     return (
       <div className="panel" key={div.id}>
@@ -482,13 +489,13 @@ export function AdminConsole({
             <span className="admin-badge">{div.zoneLabel}</span>
             {currentRound && (
               <span className="admin-badge mono">
-                {completedCount}/{currentRound.matches.length} done
+                {completedCount}/{filteredMatches.length} done
               </span>
             )}
           </div>
 
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            {currentRound && currentRound.stage === 'PRELIM' && completedCount < currentRound.matches.length && (
+            {currentRound && currentRound.stage === 'PRELIM' && completedCount < filteredMatches.length && (
               <button
                 className="btn btn-sm"
                 onClick={() => handleDrawUnfinished(div.id, currentRound.id)}
@@ -501,7 +508,12 @@ export function AdminConsole({
               <button
                 className="btn btn-sm btn-primary"
                 disabled={
-                  div.players.filter(isPlayerActive).length < 2 || (rounds.length > 0 && !latestDone)
+                  div.players.filter(isPlayerActive).length < 2 || (rounds.length > 0 && !allRoundsDone)
+                }
+                title={
+                  rounds.length > 0 && !allRoundsDone
+                    ? 'Both rooms must finish all 4 rounds before advancing'
+                    : nextButtonLabel
                 }
                 onClick={() => handleGenerateNext(div.id)}
               >
