@@ -411,10 +411,12 @@ export function AdminConsole({
   const renderDivisionPairings = (div: DivisionState) => {
     const playerMap = new Map(div.players.map((p) => [p.id, p]));
     const rounds = div.rounds;
+    const firstIncompleteIdx = rounds.findIndex((r) => !isRoundCompleted(r));
+    const defaultIdx = firstIncompleteIdx >= 0 ? firstIncompleteIdx : rounds.length - 1;
     const activeIdx =
       selectedRoundIdx[div.id] !== null && selectedRoundIdx[div.id]! < rounds.length
         ? selectedRoundIdx[div.id]!
-        : rounds.length - 1;
+        : defaultIdx;
     const currentRound = activeIdx >= 0 ? rounds[activeIdx] : undefined;
 
     const prelims = getPrelimRounds(div);
