@@ -412,12 +412,15 @@ export function AdminConsole({
     const playerMap = new Map(div.players.map((p) => [p.id, p]));
     const rounds = div.rounds;
     const firstIncompleteIdx = rounds.findIndex((r) => !isRoundCompleted(r));
-    const defaultIdx = firstIncompleteIdx >= 0 ? firstIncompleteIdx : rounds.length - 1;
-    const activeIdx =
+    const maxUnlockedIdx = firstIncompleteIdx >= 0 ? firstIncompleteIdx : Math.max(0, rounds.length - 1);
+    const rawIdx =
       selectedRoundIdx[div.id] !== null && selectedRoundIdx[div.id]! < rounds.length
         ? selectedRoundIdx[div.id]!
-        : defaultIdx;
+        : maxUnlockedIdx;
+    const activeIdx = Math.min(rawIdx, maxUnlockedIdx);
     const currentRound = activeIdx >= 0 ? rounds[activeIdx] : undefined;
+    const currentRoundDone = isRoundCompleted(currentRound);
+    const hasNextExistingRound = activeIdx >= 0 && activeIdx + 1 < rounds.length;
 
     const prelims = getPrelimRounds(div);
     const koRounds = getKnockoutRounds(div);
@@ -523,23 +526,55 @@ export function AdminConsole({
               padding: '8px 16px',
               borderBottom: '1px solid #e5e7eb',
               display: 'flex',
-              gap: 6,
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
               flexWrap: 'wrap',
               background: '#f9fafb',
             }}
           >
-            {rounds.map((r, idx) => (
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {rounds.map((r, idx) => {
+                const isLocked = idx > maxUnlockedIdx;
+                return (
+                  <button
+                    key={r.id}
+                    disabled={isLocked}
+                    className={`remote-pill ${idx === activeIdx ? 'active' : ''}`}
+                    style={{
+                      border: idx === activeIdx ? '1px solid #d1d5db' : '1px solid transparent',
+                      opacity: isLocked ? 0.4 : 1,
+                      cursor: isLocked ? 'not-allowed' : 'pointer',
+                    }}
+                    title={isLocked ? 'Finish previous round first' : r.name}
+                    onClick={() => {
+                      if (!isLocked) {
+                        setSelectedRoundIdx((prev) => ({ ...prev, [div.id]: idx }));
+                      }
+                    }}
+                  >
+                    {r.name}
+                  </button>
+                );
+              })}
+            </div>
+
+            {hasNextExistingRound && (
               <button
-                key={r.id}
-                className={`remote-pill ${idx === activeIdx ? 'active' : ''}`}
-                style={{
-                  border: idx === activeIdx ? '1px solid #d1d5db' : '1px solid transparent',
-                }}
-                onClick={() => setSelectedRoundIdx((prev) => ({ ...prev, [div.id]: idx }))}
+                className="btn btn-sm btn-primary"
+                disabled={!currentRoundDone}
+                title={
+                  currentRoundDone
+                    ? `Go to ${rounds[activeIdx + 1].name}`
+                    : 'Finish all boards in this round first'
+                }
+                onClick={() =>
+                  setSelectedRoundIdx((prev) => ({ ...prev, [div.id]: activeIdx + 1 }))
+                }
               >
-                {r.name}
+                Next: {rounds[activeIdx + 1].name} →
               </button>
-            ))}
+            )}
           </div>
         )}
 
