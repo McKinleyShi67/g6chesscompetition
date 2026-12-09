@@ -6,6 +6,7 @@ import type {
   MatchResult,
   Player,
   ProjectorMode,
+  RoomSelection,
   TournamentState,
 } from '../../types/tournament';
 import {
@@ -53,11 +54,11 @@ function formatMatchScoreBadge(result: MatchResult, isKnockout: boolean): string
   }
 }
 
-type ProjectorRoom = 'All Rooms' | 'Room 1' | 'Room 2';
+type ProjectorRoom = RoomSelection;
 
 function getInitialProjectorRoom(): ProjectorRoom {
   const param = new URLSearchParams(window.location.search).get('room');
-  if (param === 'Room 1' || param === 'Room 2') return param;
+  if (param === 'Room 1' || param === 'Room 2' || param === 'Late Check-In') return param;
   return 'All Rooms';
 }
 
@@ -511,6 +512,7 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
               <option value="All Rooms">All Rooms</option>
               <option value="Room 1">Room 1</option>
               <option value="Room 2">Room 2</option>
+              <option value="Late Check-In">Late Check-In</option>
             </select>
             <select
               aria-label="Projector Round"
@@ -553,50 +555,79 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
           </div>
         </header>
 
-        {effectiveMode === 'LIVE_SPLIT' && (
-          projectorRoom !== 'All Rooms' && getActiveRoundMatches(state.divisions.expert).matches.length === 0 ? (
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
-              {renderZonePairings(state.divisions.beginner, 12)}
-            </div>
-          ) : (
-            <div className="proj-split-grid">
-              {renderZonePairings(state.divisions.expert, 8)}
-              {renderZonePairings(state.divisions.beginner, 8)}
-            </div>
-          )
-        )}
+        {projectorRoom === 'Late Check-In' ? (
+          <>
+            {(effectiveMode === 'LIVE_SPLIT' ||
+              effectiveMode === 'EXPERT_ONLY' ||
+              effectiveMode === 'BEGINNER_ONLY') && (
+              <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
+                {renderZonePairings(state.divisions.lateCheckIn, 12)}
+              </div>
+            )}
+            {effectiveMode === 'STANDINGS' && (
+              <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
+                {renderZoneStandings(state.divisions.lateCheckIn)}
+              </div>
+            )}
+            {effectiveMode === 'BRACKET' && (
+              <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
+                {renderZoneBracket(state.divisions.lateCheckIn)}
+              </div>
+            )}
+            {effectiveMode === 'PODIUM' && (
+              <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
+                {renderZonePodium(state.divisions.lateCheckIn)}
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            {effectiveMode === 'LIVE_SPLIT' && (
+              projectorRoom !== 'All Rooms' && getActiveRoundMatches(state.divisions.expert).matches.length === 0 ? (
+                <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
+                  {renderZonePairings(state.divisions.beginner, 12)}
+                </div>
+              ) : (
+                <div className="proj-split-grid">
+                  {renderZonePairings(state.divisions.expert, 8)}
+                  {renderZonePairings(state.divisions.beginner, 8)}
+                </div>
+              )
+            )}
 
-        {effectiveMode === 'EXPERT_ONLY' && (
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
-            {renderZonePairings(state.divisions.expert, 12)}
-          </div>
-        )}
+            {effectiveMode === 'EXPERT_ONLY' && (
+              <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
+                {renderZonePairings(state.divisions.expert, 12)}
+              </div>
+            )}
 
-        {effectiveMode === 'BEGINNER_ONLY' && (
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
-            {renderZonePairings(state.divisions.beginner, 12)}
-          </div>
-        )}
+            {effectiveMode === 'BEGINNER_ONLY' && (
+              <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
+                {renderZonePairings(state.divisions.beginner, 12)}
+              </div>
+            )}
 
-        {effectiveMode === 'STANDINGS' && (
-          <div className="proj-split-grid">
-            {renderZoneStandings(state.divisions.expert)}
-            {renderZoneStandings(state.divisions.beginner)}
-          </div>
-        )}
+            {effectiveMode === 'STANDINGS' && (
+              <div className="proj-split-grid">
+                {renderZoneStandings(state.divisions.expert)}
+                {renderZoneStandings(state.divisions.beginner)}
+              </div>
+            )}
 
-        {effectiveMode === 'BRACKET' && (
-          <div className="proj-split-grid">
-            {renderZoneBracket(state.divisions.expert)}
-            {renderZoneBracket(state.divisions.beginner)}
-          </div>
-        )}
+            {effectiveMode === 'BRACKET' && (
+              <div className="proj-split-grid">
+                {renderZoneBracket(state.divisions.expert)}
+                {renderZoneBracket(state.divisions.beginner)}
+              </div>
+            )}
 
-        {effectiveMode === 'PODIUM' && (
-          <div className="podium-grid">
-            {renderZonePodium(state.divisions.expert)}
-            {renderZonePodium(state.divisions.beginner)}
-          </div>
+            {effectiveMode === 'PODIUM' && (
+              <div className="podium-grid">
+                {renderZonePodium(state.divisions.expert)}
+                {renderZonePodium(state.divisions.beginner)}
+              </div>
+            )}
+          </>
         )}
       </div>
 

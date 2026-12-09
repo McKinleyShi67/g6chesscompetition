@@ -1441,6 +1441,24 @@ export function createEmptyDivision(id: DivisionId): DivisionState {
       tiebreakOverrides: [],
     };
   }
+  if (id === 'lateCheckIn') {
+    return {
+      id: 'lateCheckIn',
+      name: 'Late Check-In',
+      zoneLabel: 'Late Entry',
+      boardPrefix: 'L',
+      rooms: ['Late Check-In'],
+      format: 'swiss',
+      swissRoundCount: 4,
+      checkInFinalized: false,
+      checkInDay2Finalized: false,
+      finalizedCheckInRounds: [],
+      breakSize: 0,
+      players: [],
+      rounds: [],
+      tiebreakOverrides: [],
+    };
+  }
   return {
     id: 'beginner',
     name: 'Beginner Division',
@@ -1456,5 +1474,38 @@ export function createEmptyDivision(id: DivisionId): DivisionState {
     players: [],
     rounds: [],
     tiebreakOverrides: [],
+  };
+}
+
+const LATE_CHECK_IN_ROSTER: Array<[string, string]> = [
+  ['褚弘扬', '6-6'],
+  ['Yan', '6-7'],
+  ['Ian', '6-7'],
+  ['George', '6-7'],
+  ['Elaine', '6-7'],
+  ['Dora', '6-2'],
+  ['On Lee', '6-2'],
+  ['Max', '6-2'],
+  ['Lucas', '6-13'],
+  ['Shawn', '6-8'],
+  ['Tanzy', '6-12'],
+];
+
+export function createDefaultLateCheckInDivision(): DivisionState {
+  const base = createEmptyDivision('lateCheckIn');
+  return {
+    ...base,
+    players: LATE_CHECK_IN_ROSTER.map(([name, classRoom], idx) => ({
+      id: `lateCheckIn-p${idx + 1}`,
+      name,
+      classRoom,
+      division: 'lateCheckIn',
+      seed: idx + 1,
+      checkedIn: false,
+      checkedInDay2: false,
+      roundCheckIn: { 1: false, 2: false, 3: false, 4: false },
+      assignedRoom: 'Late Check-In',
+      withdrawn: false,
+    })),
   };
 }

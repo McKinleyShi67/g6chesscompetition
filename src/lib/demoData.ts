@@ -2,6 +2,7 @@ import type { DivisionId, DivisionState, MatchResult, Player, TournamentState } 
 import { CLIENT_ID } from './sync';
 import {
   applyMatchResultWithRules,
+  createDefaultLateCheckInDivision,
   createEmptyDivision,
   generateFinalRound,
   generateNextPrelimRound,
@@ -72,6 +73,7 @@ export function createEmptyTournament(): TournamentState {
     divisions: {
       expert: createEmptyDivision('expert'),
       beginner: createEmptyDivision('beginner'),
+      lateCheckIn: createDefaultLateCheckInDivision(),
     },
     timer: {
       durationSec: 16 * 60,
@@ -106,7 +108,11 @@ export function createDemoPrelimTournament(): TournamentState {
   return {
     ...createEmptyTournament(),
     isDemo: true,
-    divisions: { expert, beginner },
+    divisions: {
+      expert,
+      beginner,
+      lateCheckIn: createDefaultLateCheckInDivision(),
+    },
     timer: {
       durationSec: 16 * 60,
       remainingSecAtPause: 16 * 60,
@@ -171,7 +177,11 @@ export function createDemoKnockoutTournament(): TournamentState {
   return {
     ...createEmptyTournament(),
     isDemo: true,
-    divisions: { expert, beginner },
+    divisions: {
+      expert,
+      beginner,
+      lateCheckIn: createDefaultLateCheckInDivision(),
+    },
     timer: {
       durationSec: 14 * 60,
       remainingSecAtPause: 5 * 60 + 12,
@@ -207,7 +217,11 @@ export function createDemoPodiumTournament(): TournamentState {
 
   return {
     ...ko,
-    divisions: { expert, beginner },
+    divisions: {
+      expert,
+      beginner,
+      lateCheckIn: ko.divisions.lateCheckIn ?? createDefaultLateCheckInDivision(),
+    },
     timer: {
       durationSec: 12 * 60,
       remainingSecAtPause: 0,

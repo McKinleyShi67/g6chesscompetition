@@ -1,4 +1,6 @@
-export type DivisionId = 'expert' | 'beginner';
+export type DivisionId = 'expert' | 'beginner' | 'lateCheckIn';
+
+export type RoomSelection = 'Room 1' | 'Room 2' | 'All Rooms' | 'Late Check-In';
 
 export type DivisionFormat = 'swiss' | 'round-robin';
 
@@ -42,7 +44,7 @@ export interface Player {
   checkedIn: boolean;
   checkedInDay2: boolean;
   roundCheckIn?: Record<number, boolean>; // rounds 1..4
-  assignedRoom?: 'Room 1' | 'Room 2';
+  assignedRoom?: 'Room 1' | 'Room 2' | 'Late Check-In';
   withdrawn: boolean;
   withdrawReason?: string;
 }

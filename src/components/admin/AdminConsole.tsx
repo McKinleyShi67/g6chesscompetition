@@ -19,6 +19,7 @@ import type {
   MatchResult,
   Player,
   ProjectorMode,
+  RoomSelection,
   Round,
   TournamentState,
 } from '../../types/tournament';
@@ -48,7 +49,7 @@ import {
 interface AdminConsoleProps {
   state: TournamentState;
   onUpdateState: (updater: (prev: TournamentState) => TournamentState) => void;
-  selectedRoom: 'Room 1' | 'Room 2' | 'All Rooms';
+  selectedRoom: RoomSelection;
   onSwitchRoom: () => void;
 }
 
@@ -70,11 +71,15 @@ export function AdminConsole({
   selectedRoom,
   onSwitchRoom,
 }: AdminConsoleProps) {
-  const [tab, setTab] = useState<AdminTab>(() =>
-    state.divisions.expert.rounds.length === 0 && state.divisions.beginner.rounds.length === 0
+  const isLateCheckIn = selectedRoom === 'Late Check-In';
+  const [tab, setTab] = useState<AdminTab>(() => {
+    if (selectedRoom === 'Late Check-In') {
+      return state.divisions.lateCheckIn.rounds.length === 0 ? 'checkin' : 'pairings';
+    }
+    return state.divisions.expert.rounds.length === 0 && state.divisions.beginner.rounds.length === 0
       ? 'checkin'
-      : 'pairings'
-  );
+      : 'pairings';
+  });
   const [divFilter, setDivFilter] = useState<'both' | DivisionId>('both');
   const [roomFilter, setRoomFilter] = useState<string>(
     selectedRoom === 'All Rooms' ? 'all' : selectedRoom
@@ -85,20 +90,24 @@ export function AdminConsole({
   const [selectedRoundIdx, setSelectedRoundIdx] = useState<Record<DivisionId, number | null>>({
     expert: null,
     beginner: null,
+    lateCheckIn: null,
   });
 
   // Player add state
   const [newPlayerName, setNewPlayerName] = useState<Record<DivisionId, string>>({
     expert: '',
     beginner: '',
+    lateCheckIn: '',
   });
   const [newPlayerClass, setNewPlayerClass] = useState<Record<DivisionId, string>>({
     expert: '6-1',
     beginner: '6-1',
+    lateCheckIn: '6-1',
   });
   const [bulkText, setBulkText] = useState<Record<DivisionId, string>>({
     expert: '',
     beginner: '',
+    lateCheckIn: '',
   });
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -107,13 +116,18 @@ export function AdminConsole({
     () => computeStandings(state.divisions.beginner),
     [state.divisions.beginner]
   );
+  const lateCheckInStandings = useMemo(
+    () => computeStandings(state.divisions.lateCheckIn),
+    [state.divisions.lateCheckIn]
+  );
 
   const standingsMap = useMemo(() => {
     const map = new Map<string, number>();
     expertStandings.forEach((s) => map.set(s.player.id, s.points));
     beginnerStandings.forEach((s) => map.set(s.player.id, s.points));
+    lateCheckInStandings.forEach((s) => map.set(s.player.id, s.points));
     return map;
-  }, [expertStandings, beginnerStandings]);
+  }, [expertStandings, beginnerStandings, lateCheckInStandings]);
 
   const openProjector = () => {
     const url =
@@ -247,6 +261,17 @@ export function AdminConsole({
 
   const handleFinalizeCheckInAndDraw = (divId: DivisionId, roundNum: 1 | 2 | 3 | 4) => {
     onUpdateState((prev) => {
+      if (divId === 'lateCheckIn') {
+        const updatedLate = finalizeRoundCheckIn(prev.divisions.lateCheckIn, roundNum);
+        return {
+          ...prev,
+          isDemo: false,
+          divisions: {
+            ...prev.divisions,
+            lateCheckIn: updatedLate,
+          },
+        };
+      }
       if (roundNum === 1) {
         const updatedDiv = finalizeRoundCheckIn(prev.divisions[divId], 1);
         let nextExpert = divId === 'expert' ? updatedDiv : prev.divisions.expert;
@@ -257,13 +282,13 @@ export function AdminConsole({
         return {
           ...prev,
           isDemo: false,
-          divisions: { expert: nextExpert, beginner: nextBeginner },
+          divisions: { ...prev.divisions, expert: nextExpert, beginner: nextBeginner },
         };
       }
       const updatedDiv = finalizeRoundCheckIn(
         prev.divisions[divId],
         roundNum,
-        selectedRoom === 'All Rooms' ? undefined : selectedRoom
+        selectedRoom === 'Room 1' || selectedRoom === 'Room 2' ? selectedRoom : undefined
       );
       return {
         ...prev,
@@ -287,10 +312,10 @@ export function AdminConsole({
       return {
         ...prev,
         isDemo: false,
-        divisions: { expert, beginner },
+        divisions: { ...prev.divisions, expert, beginner },
       };
     });
-    setSelectedRoundIdx({ expert: 0, beginner: 0 });
+    setSelectedRoundIdx((prev) => ({ ...prev, expert: 0, beginner: 0 }));
     setTab('pairings');
   };
 
@@ -414,14 +439,26 @@ export function AdminConsole({
       })),
     });
 
-    onUpdateState((prev) => ({
-      ...prev,
-      divisions: {
-        expert: resetDiv(prev.divisions.expert),
-        beginner: resetDiv(prev.divisions.beginner),
-      },
-    }));
-    setSelectedRoundIdx({ expert: null, beginner: null });
+    onUpdateState((prev) => {
+      if (isLateCheckIn) {
+        return {
+          ...prev,
+          divisions: {
+            ...prev.divisions,
+            lateCheckIn: resetDiv(prev.divisions.lateCheckIn),
+          },
+        };
+      }
+      return {
+        ...prev,
+        divisions: {
+          ...prev.divisions,
+          expert: resetDiv(prev.divisions.expert),
+          beginner: resetDiv(prev.divisions.beginner),
+        },
+      };
+    });
+    setSelectedRoundIdx({ expert: null, beginner: null, lateCheckIn: null });
     setTab('checkin');
   };
 
@@ -816,7 +853,12 @@ export function AdminConsole({
   };
 
   const renderDivisionStandings = (div: DivisionState) => {
-    const rows = div.id === 'expert' ? expertStandings : beginnerStandings;
+    const rows =
+      div.id === 'expert'
+        ? expertStandings
+        : div.id === 'lateCheckIn'
+          ? lateCheckInStandings
+          : beginnerStandings;
     const breakSize = getTargetBreakSize(div) || 4;
     return (
       <div className="panel" key={div.id}>
@@ -1354,14 +1396,17 @@ export function AdminConsole({
           <>
             <div className="admin-toolbar">
               <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-                {getPrelimRounds(state.divisions.expert).length === 0 &&
+                {!isLateCheckIn &&
+                  getPrelimRounds(state.divisions.expert).length === 0 &&
                   getPrelimRounds(state.divisions.beginner).length === 0 && (
                     <button className="btn btn-sm btn-primary" onClick={handleFinalizeBothRound1}>
                       Finalize Both & Generate All 4 Draws
                     </button>
                   )}
                 <span style={{ fontSize: 12, color: '#4b5563' }}>
-                  R1 absentees are permanently removed. Finalizing generates all 4 random draws (2W/2B) & balances Room 1 / Room 2.
+                  {isLateCheckIn
+                    ? 'Late Check-In is a separate tournament group. Finalizing generates all 4 random draws (2W/2B).'
+                    : 'R1 absentees are permanently removed. Finalizing generates all 4 random draws (2W/2B) & balances Room 1 / Room 2.'}
                 </span>
               </div>
               <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
@@ -1402,56 +1447,66 @@ export function AdminConsole({
               </div>
             </div>
 
-            <div className="admin-grid-2">
-              {renderDivisionCheckIn(state.divisions.expert)}
-              {renderDivisionCheckIn(state.divisions.beginner)}
-            </div>
+            {isLateCheckIn ? (
+              <div>{renderDivisionCheckIn(state.divisions.lateCheckIn)}</div>
+            ) : (
+              <div className="admin-grid-2">
+                {renderDivisionCheckIn(state.divisions.expert)}
+                {renderDivisionCheckIn(state.divisions.beginner)}
+              </div>
+            )}
           </>
         )}
 
         {tab === 'pairings' && (
           <>
             <div className="admin-toolbar">
-              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-                <div className="remote-pills">
-                  <button
-                    className={`remote-pill ${divFilter === 'both' ? 'active' : ''}`}
-                    onClick={() => setDivFilter('both')}
-                  >
-                    Both Divisions
-                  </button>
-                  <button
-                    className={`remote-pill ${divFilter === 'expert' ? 'active' : ''}`}
-                    onClick={() => setDivFilter('expert')}
-                  >
-                    Expert (Zone A)
-                  </button>
-                  <button
-                    className={`remote-pill ${divFilter === 'beginner' ? 'active' : ''}`}
-                    onClick={() => setDivFilter('beginner')}
-                  >
-                    Beginner (Zone B)
-                  </button>
-                </div>
-
-                <div className="remote-pills">
-                  <button
-                    className={`remote-pill ${roomFilter === 'all' ? 'active' : ''}`}
-                    onClick={() => setRoomFilter('all')}
-                  >
-                    All Rooms
-                  </button>
-                  {['Room 1', 'Room 2'].map((rm) => (
+              {!isLateCheckIn ? (
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <div className="remote-pills">
                     <button
-                      key={rm}
-                      className={`remote-pill ${roomFilter === rm ? 'active' : ''}`}
-                      onClick={() => setRoomFilter(rm)}
+                      className={`remote-pill ${divFilter === 'both' ? 'active' : ''}`}
+                      onClick={() => setDivFilter('both')}
                     >
-                      {rm}
+                      Both Divisions
                     </button>
-                  ))}
+                    <button
+                      className={`remote-pill ${divFilter === 'expert' ? 'active' : ''}`}
+                      onClick={() => setDivFilter('expert')}
+                    >
+                      Expert (Zone A)
+                    </button>
+                    <button
+                      className={`remote-pill ${divFilter === 'beginner' ? 'active' : ''}`}
+                      onClick={() => setDivFilter('beginner')}
+                    >
+                      Beginner (Zone B)
+                    </button>
+                  </div>
+
+                  <div className="remote-pills">
+                    <button
+                      className={`remote-pill ${roomFilter === 'all' ? 'active' : ''}`}
+                      onClick={() => setRoomFilter('all')}
+                    >
+                      All Rooms
+                    </button>
+                    {['Room 1', 'Room 2'].map((rm) => (
+                      <button
+                        key={rm}
+                        className={`remote-pill ${roomFilter === rm ? 'active' : ''}`}
+                        onClick={() => setRoomFilter(rm)}
+                      >
+                        {rm}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <span style={{ fontSize: 12, color: '#4b5563', fontWeight: 600 }}>
+                  Late Check-In — Separate Tournament
+                </span>
+              )}
 
               <div style={{ position: 'relative' }}>
                 <Search
@@ -1461,28 +1516,36 @@ export function AdminConsole({
                 <input
                   className="input"
                   style={{ paddingLeft: 30, width: 250 }}
-                  placeholder="Filter board (A1) or player..."
+                  placeholder="Filter board or player..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                 />
               </div>
             </div>
 
-            <div className={divFilter === 'both' ? 'admin-grid-2' : ''}>
-              {(divFilter === 'both' || divFilter === 'expert') &&
-                !(selectedRoom === 'Room 2' && roomFilter === 'Room 2' && getPrelimRounds(state.divisions.expert).length > 0) &&
-                renderDivisionPairings(state.divisions.expert)}
-              {(divFilter === 'both' || divFilter === 'beginner') &&
-                renderDivisionPairings(state.divisions.beginner)}
-            </div>
+            {isLateCheckIn ? (
+              <div>{renderDivisionPairings(state.divisions.lateCheckIn)}</div>
+            ) : (
+              <div className={divFilter === 'both' ? 'admin-grid-2' : ''}>
+                {(divFilter === 'both' || divFilter === 'expert') &&
+                  !(selectedRoom === 'Room 2' && roomFilter === 'Room 2' && getPrelimRounds(state.divisions.expert).length > 0) &&
+                  renderDivisionPairings(state.divisions.expert)}
+                {(divFilter === 'both' || divFilter === 'beginner') &&
+                  renderDivisionPairings(state.divisions.beginner)}
+              </div>
+            )}
           </>
         )}
 
         {tab === 'standings' && (
-          <div className="admin-grid-2">
-            {renderDivisionStandings(state.divisions.expert)}
-            {renderDivisionStandings(state.divisions.beginner)}
-          </div>
+          isLateCheckIn ? (
+            <div>{renderDivisionStandings(state.divisions.lateCheckIn)}</div>
+          ) : (
+            <div className="admin-grid-2">
+              {renderDivisionStandings(state.divisions.expert)}
+              {renderDivisionStandings(state.divisions.beginner)}
+            </div>
+          )
         )}
 
         {tab === 'players' && (
@@ -1496,30 +1559,34 @@ export function AdminConsole({
                 >
                   Reset Check-In & Draws (Keep Players)
                 </button>
-                <button
-                  className="btn btn-sm"
-                  onClick={() => onUpdateState(() => createEmptyTournament())}
-                >
-                  Empty Tournament
-                </button>
-                <button
-                  className="btn btn-sm"
-                  onClick={() => onUpdateState(() => createDemoPrelimTournament())}
-                >
-                  Demo: Prelims
-                </button>
-                <button
-                  className="btn btn-sm"
-                  onClick={() => onUpdateState(() => createDemoKnockoutTournament())}
-                >
-                  Demo: Knockouts
-                </button>
-                <button
-                  className="btn btn-sm"
-                  onClick={() => onUpdateState(() => createDemoPodiumTournament())}
-                >
-                  Demo: Podium
-                </button>
+                {!isLateCheckIn && (
+                  <>
+                    <button
+                      className="btn btn-sm"
+                      onClick={() => onUpdateState(() => createEmptyTournament())}
+                    >
+                      Empty Tournament
+                    </button>
+                    <button
+                      className="btn btn-sm"
+                      onClick={() => onUpdateState(() => createDemoPrelimTournament())}
+                    >
+                      Demo: Prelims
+                    </button>
+                    <button
+                      className="btn btn-sm"
+                      onClick={() => onUpdateState(() => createDemoKnockoutTournament())}
+                    >
+                      Demo: Knockouts
+                    </button>
+                    <button
+                      className="btn btn-sm"
+                      onClick={() => onUpdateState(() => createDemoPodiumTournament())}
+                    >
+                      Demo: Podium
+                    </button>
+                  </>
+                )}
               </div>
 
               <div style={{ display: 'flex', gap: 8 }}>
@@ -1539,10 +1606,14 @@ export function AdminConsole({
               </div>
             </div>
 
-            <div className="admin-grid-2">
-              {renderDivisionSetup(state.divisions.expert)}
-              {renderDivisionSetup(state.divisions.beginner)}
-            </div>
+            {isLateCheckIn ? (
+              <div>{renderDivisionSetup(state.divisions.lateCheckIn)}</div>
+            ) : (
+              <div className="admin-grid-2">
+                {renderDivisionSetup(state.divisions.expert)}
+                {renderDivisionSetup(state.divisions.beginner)}
+              </div>
+            )}
           </>
         )}
       </main>

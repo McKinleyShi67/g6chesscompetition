@@ -6,6 +6,7 @@ import {
   computeBreakSize,
   computePodium,
   computeStandings,
+  createDefaultLateCheckInDivision,
   createEmptyDivision,
   finalizeBothRound1CheckIn,
   finalizeCheckIn,
@@ -412,5 +413,15 @@ describe('G6 Chess Tournament Engine', () => {
         }
       }
     }
+  });
+
+  it('creates separate Late Check-In division with all 11 contestants unchecked-in', () => {
+    const late = createDefaultLateCheckInDivision();
+    expect(late.id).toBe('lateCheckIn');
+    expect(late.name).toBe('Late Check-In');
+    expect(late.players).toHaveLength(11);
+    expect(late.players[0]).toMatchObject({ name: '褚弘扬', classRoom: '6-6', checkedIn: false });
+    expect(late.players[10]).toMatchObject({ name: 'Tanzy', classRoom: '6-12', checkedIn: false });
+    expect(late.players.every((p) => !p.checkedIn && p.assignedRoom === 'Late Check-In')).toBe(true);
   });
 });
