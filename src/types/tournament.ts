@@ -74,6 +74,8 @@ export interface Round {
   number: number; // 1..4 for Swiss, 5+ for Knockouts
   name: string; // e.g. "Round 1", "Quarterfinals", "Semifinals", "Championship & 3rd Place"
   stage: RoundStage;
+  elimDay?: number;
+  elimTimeSlot?: '12:30' | '12:40' | 'SPLIT';
   matches: Match[];
   createdAt: number;
 }
@@ -119,6 +121,7 @@ export interface TournamentState {
   timer: TimerState;
   projectorMode: ProjectorMode;
   projectorRound?: 'AUTO' | number;
+  currentElimDay?: number;
   tickerMessage: string;
 }
 

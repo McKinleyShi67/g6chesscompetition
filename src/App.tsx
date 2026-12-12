@@ -64,11 +64,15 @@ function normalizeTournamentState(raw: TournamentState): TournamentState {
       });
     }
 
-    const elimCheckInFinalized = div.elimCheckInFinalized ?? false;
+    const rawElimFinalized = div.elimCheckInFinalized ?? false;
     let rounds = (div.rounds ?? []).filter((r) => !(r.stage === 'PRELIM' && r.number > 3));
-    if (!elimCheckInFinalized) {
+    if (!rawElimFinalized) {
       rounds = rounds.filter((r) => r.stage === 'PRELIM');
+    } else {
+      rounds = rounds.filter((r) => r.stage === 'PRELIM' || Boolean(r.elimDay));
     }
+    const hasValidKo = rounds.some((r) => r.stage !== 'PRELIM' && Boolean(r.elimDay));
+    const elimCheckInFinalized = rawElimFinalized && hasValidKo;
 
     return {
       ...div,
@@ -84,14 +88,24 @@ function normalizeTournamentState(raw: TournamentState): TournamentState {
     };
   };
 
+  const expert = normDiv(raw.divisions.expert, ['Room 1']);
+  const beginner = normDiv(raw.divisions.beginner, ['Room 1', 'Room 2'], true);
+  const lateCheckIn = raw.divisions.lateCheckIn
+    ? normDiv(raw.divisions.lateCheckIn, ['Late Check-In'])
+    : createDefaultLateCheckInDivision();
+
+  const maxElimDay = [...expert.rounds, ...beginner.rounds].reduce(
+    (max, r) => (r.stage !== 'PRELIM' && r.elimDay ? Math.max(max, r.elimDay) : max),
+    0
+  );
+
   return {
     ...raw,
+    currentElimDay: raw.currentElimDay ?? (maxElimDay > 0 ? maxElimDay : 1),
     divisions: {
-      expert: normDiv(raw.divisions.expert, ['Room 1']),
-      beginner: normDiv(raw.divisions.beginner, ['Room 1', 'Room 2'], true),
-      lateCheckIn: raw.divisions.lateCheckIn
-        ? normDiv(raw.divisions.lateCheckIn, ['Late Check-In'])
-        : createDefaultLateCheckInDivision(),
+      expert,
+      beginner,
+      lateCheckIn,
     },
   };
 }
@@ -236,9 +250,9 @@ export default function App() {
                   <span>{rm}</span>
                   <span style={{ fontSize: 10, opacity: 0.8, fontWeight: 500 }}>
                     {rm === 'Room 1'
-                      ? 'Experts + Beg.'
+                      ? 'McKinley'
                       : rm === 'Room 2'
-                        ? 'Beginners'
+                        ? 'Michelle'
                         : 'Full View'}
                   </span>
                 </button>

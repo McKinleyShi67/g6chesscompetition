@@ -12,6 +12,7 @@ import {
   finalizeCheckIn,
   finalizeDay2CheckIn,
   finalizeRoundCheckIn,
+  generateEliminationRoundForSlot,
   generateFinalRound,
   generateInitialKnockoutRound,
   generateNextKnockoutRound,
@@ -242,7 +243,7 @@ describe('G6 Chess Tournament Engine', () => {
 
     const qf = generateInitialKnockoutRound(div)!;
     expect(qf.stage).toBe('KNOCKOUT');
-    expect(qf.name).toBe('Quarterfinals');
+    expect(qf.name).toBe('Round of 8');
     expect(qf.matches).toHaveLength(4);
     div = { ...div, rounds: [...div.rounds, qf] };
     for (const m of qf.matches) {
@@ -324,8 +325,14 @@ describe('G6 Chess Tournament Engine', () => {
       roundCheckIn: { 1: true, 2: true, 3: true, 4: true },
     }));
 
-    let expert = finalizeRoundCheckIn({ ...createEmptyDivision('expert'), players: ePlayers }, 1);
-    let beginner = finalizeRoundCheckIn({ ...createEmptyDivision('beginner'), players: bPlayers }, 1);
+    let expert = finalizeRoundCheckIn(
+      { ...createEmptyDivision('expert'), swissRoundCount: 4, players: ePlayers },
+      1
+    );
+    let beginner = finalizeRoundCheckIn(
+      { ...createEmptyDivision('beginner'), swissRoundCount: 4, players: bPlayers },
+      1
+    );
 
     expect(expert.rounds).toHaveLength(4);
     expect(beginner.rounds).toHaveLength(4);
@@ -423,5 +430,139 @@ describe('G6 Chess Tournament Engine', () => {
     expect(late.players[0]).toMatchObject({ name: '褚弘扬', classRoom: '6-6', checkedIn: false });
     expect(late.players[10]).toMatchObject({ name: 'Tanzy', classRoom: '6-12', checkedIn: false });
     expect(late.players.every((p) => !p.checkedIn && p.assignedRoom === 'Late Check-In')).toBe(true);
+  });
+
+  it('runs multi-day elimination across Room 1 (McKinley) and Room 2 (Michelle) with 12:30/12:40 slots and Room 2 offloading', () => {
+    // 1) Day 1 Expert (15 checked in) -> Round of 16 in Room 2 @ 12:30 (7 playable + 1 BYE)
+    let expert: DivisionState = {
+      ...createEmptyDivision('expert'),
+      elimCheckInFinalized: true,
+      players: makePlayers(15, 'expert').map((p) => ({ ...p, elimCheckedIn: true })),
+    };
+    const expD1 = generateInitialKnockoutRound(expert)!;
+    expect(expD1.name).toBe('Round of 16');
+    expect(expD1.elimDay).toBe(1);
+    expect(expD1.elimTimeSlot).toBe('12:30');
+    expect(expD1.matches).toHaveLength(8);
+    expect(expD1.matches.filter((m) => m.blackId !== null)).toHaveLength(7);
+    expect(expD1.matches.filter((m) => m.blackId === null)).toHaveLength(1);
+    expect(expD1.matches.every((m) => m.roomName === 'Room 2' && m.timeSlot === '12:30')).toBe(true);
+    expert = { ...expert, rounds: [expD1] };
+    for (const m of expD1.matches) {
+      if (m.blackId) expert = applyMatchResultWithRules(expert, expD1.id, m.id, 'W_WIN');
+    }
+
+    // 2) Day 1 Beginner group splits: <=24, 25..48, >48 (77 checked in)
+    const beg20 = generateInitialKnockoutRound({
+      ...createEmptyDivision('beginner'),
+      elimCheckInFinalized: true,
+      players: makePlayers(20, 'beginner').map((p) => ({ ...p, elimCheckedIn: true })),
+    })!;
+    expect(beg20.matches).toHaveLength(10);
+    expect(beg20.matches.every((m) => m.roomName === 'Room 1' && m.timeSlot === '12:30')).toBe(true);
+
+    const beg36 = generateInitialKnockoutRound({
+      ...createEmptyDivision('beginner'),
+      elimCheckInFinalized: true,
+      players: makePlayers(36, 'beginner').map((p) => ({ ...p, elimCheckedIn: true })),
+    })!;
+    expect(beg36.matches).toHaveLength(18);
+    expect(beg36.matches.filter((m) => m.roomName === 'Room 1' && m.timeSlot === '12:30')).toHaveLength(9);
+    expect(beg36.matches.filter((m) => m.roomName === 'Room 1' && m.timeSlot === '12:40')).toHaveLength(9);
+
+    let beginner: DivisionState = {
+      ...createEmptyDivision('beginner'),
+      elimCheckInFinalized: true,
+      players: makePlayers(77, 'beginner').map((p) => ({ ...p, elimCheckedIn: true })),
+    };
+    const begD1 = generateInitialKnockoutRound(beginner)!;
+    expect(begD1.elimDay).toBe(1);
+    expect(begD1.matches.filter((m) => m.blackId !== null)).toHaveLength(38);
+    expect(begD1.matches.filter((m) => m.blackId === null)).toHaveLength(1); // 39 winners total
+    expect(begD1.matches.filter((m) => m.blackId !== null && m.roomName === 'Room 1' && m.timeSlot === '12:30')).toHaveLength(13);
+    expect(begD1.matches.filter((m) => m.blackId !== null && m.roomName === 'Room 1' && m.timeSlot === '12:40')).toHaveLength(13);
+    expect(begD1.matches.filter((m) => m.blackId !== null && m.roomName === 'Room 2' && m.timeSlot === '12:40')).toHaveLength(12);
+    beginner = { ...beginner, rounds: [begD1] };
+    for (const m of begD1.matches) {
+      if (m.blackId) beginner = applyMatchResultWithRules(beginner, begD1.id, m.id, 'W_WIN');
+    }
+
+    // 3) Day 2 @ 12:30: Beginner 39 winners -> 19 playable (12 in Room 1 + 7 offloaded to Room 2) + 1 BYE; Expert Round of 8 (4 boards in Room 2)
+    const begD2_1230 = generateEliminationRoundForSlot(beginner, 2, '12:30')!;
+    expect(begD2_1230.elimDay).toBe(2);
+    expect(begD2_1230.elimTimeSlot).toBe('12:30');
+    expect(begD2_1230.matches.filter((m) => m.blackId !== null && m.roomName === 'Room 1' && m.timeSlot === '12:30')).toHaveLength(12);
+    expect(begD2_1230.matches.filter((m) => m.blackId !== null && m.roomName === 'Room 2' && m.timeSlot === '12:30')).toHaveLength(7);
+    expect(begD2_1230.matches.filter((m) => m.blackId === null)).toHaveLength(1); // 20 winners total
+    beginner = { ...beginner, rounds: [...beginner.rounds, begD2_1230] };
+    for (const m of begD2_1230.matches) {
+      if (m.blackId) beginner = applyMatchResultWithRules(beginner, begD2_1230.id, m.id, 'W_WIN');
+    }
+
+    const expD2_1230 = generateEliminationRoundForSlot(expert, 2, '12:30')!;
+    expect(expD2_1230.name).toBe('Round of 8');
+    expect(expD2_1230.matches).toHaveLength(4);
+    expect(expD2_1230.matches.every((m) => m.roomName === 'Room 2' && m.timeSlot === '12:30')).toBe(true);
+    expert = { ...expert, rounds: [...expert.rounds, expD2_1230] };
+    for (const m of expD2_1230.matches) {
+      expert = applyMatchResultWithRules(expert, expD2_1230.id, m.id, 'W_WIN');
+    }
+
+    // 4) Day 2 @ 12:40: Beginner 20 -> 10 boards in Room 1; Expert Semifinals -> 2 boards in Room 2
+    const begD2_1240 = generateEliminationRoundForSlot(beginner, 2, '12:40')!;
+    expect(begD2_1240.matches).toHaveLength(10);
+    expect(begD2_1240.matches.every((m) => m.roomName === 'Room 1' && m.timeSlot === '12:40')).toBe(true);
+    beginner = { ...beginner, rounds: [...beginner.rounds, begD2_1240] };
+    for (const m of begD2_1240.matches) {
+      beginner = applyMatchResultWithRules(beginner, begD2_1240.id, m.id, 'W_WIN');
+    }
+
+    const expD2_1240 = generateEliminationRoundForSlot(expert, 2, '12:40')!;
+    expect(expD2_1240.stage).toBe('SEMIFINAL');
+    expect(expD2_1240.matches).toHaveLength(2);
+    expect(expD2_1240.matches.every((m) => m.roomName === 'Room 2' && m.timeSlot === '12:40')).toBe(true);
+    expert = { ...expert, rounds: [...expert.rounds, expD2_1240] };
+    for (const m of expD2_1240.matches) {
+      expert = applyMatchResultWithRules(expert, expD2_1240.id, m.id, 'W_WIN');
+    }
+
+    // 5) Day 3+: Expert Final & Podium, Beginner 10 -> 5 -> 3 (SF) -> Final & Podium
+    const expD3_1230 = generateEliminationRoundForSlot(expert, 3, '12:30')!;
+    expect(expD3_1230.stage).toBe('FINAL');
+    expert = { ...expert, rounds: [...expert.rounds, expD3_1230] };
+    for (const m of expD3_1230.matches) {
+      expert = applyMatchResultWithRules(expert, expD3_1230.id, m.id, 'W_WIN');
+    }
+    expect(computePodium(expert).complete).toBe(true);
+
+    const begD3_1230 = generateEliminationRoundForSlot(beginner, 3, '12:30')!; // 10 -> 5 boards
+    expect(begD3_1230.matches).toHaveLength(5);
+    beginner = { ...beginner, rounds: [...beginner.rounds, begD3_1230] };
+    for (const m of begD3_1230.matches) {
+      beginner = applyMatchResultWithRules(beginner, begD3_1230.id, m.id, 'W_WIN');
+    }
+
+    const begD3_1240 = generateEliminationRoundForSlot(beginner, 3, '12:40')!; // 5 -> 2 playable + 1 BYE (3 advance)
+    expect(begD3_1240.matches.filter((m) => m.blackId !== null)).toHaveLength(2);
+    expect(begD3_1240.matches.filter((m) => m.blackId === null)).toHaveLength(1);
+    beginner = { ...beginner, rounds: [...beginner.rounds, begD3_1240] };
+    for (const m of begD3_1240.matches) {
+      if (m.blackId) beginner = applyMatchResultWithRules(beginner, begD3_1240.id, m.id, 'W_WIN');
+    }
+
+    const begD4_1230 = generateEliminationRoundForSlot(beginner, 4, '12:30')!; // 3 -> SF (1 playable + 1 BYE)
+    expect(begD4_1230.stage).toBe('SEMIFINAL');
+    beginner = { ...beginner, rounds: [...beginner.rounds, begD4_1230] };
+    for (const m of begD4_1230.matches) {
+      if (m.blackId) beginner = applyMatchResultWithRules(beginner, begD4_1230.id, m.id, 'W_WIN');
+    }
+
+    const begD4_1240 = generateEliminationRoundForSlot(beginner, 4, '12:40')!; // Final
+    expect(begD4_1240.stage).toBe('FINAL');
+    beginner = { ...beginner, rounds: [...beginner.rounds, begD4_1240] };
+    for (const m of begD4_1240.matches) {
+      beginner = applyMatchResultWithRules(beginner, begD4_1240.id, m.id, 'W_WIN');
+    }
+    expect(computePodium(beginner).complete).toBe(true);
   });
 });

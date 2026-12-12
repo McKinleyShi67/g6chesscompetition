@@ -1114,83 +1114,80 @@ export function generateNextPrelimRound(division: DivisionState): Round | null {
   };
 }
 
-function assignEliminationRoomsAndTimes(
-  matches: Match[],
-  divisionId: DivisionId,
-  playerCountOverride?: number
-): Match[] {
-  if (divisionId === 'expert') {
-    return matches.map((m) => ({
-      ...m,
-      roomIndex: 0,
-      roomName: 'Room 1',
-      timeSlot: m.blackId ? '12:30' : undefined,
-      groupLabel: undefined,
-    }));
+function countPriorElimByes(division: DivisionState): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const r of getKnockoutRounds(division)) {
+    for (const m of r.matches) {
+      if (m.result === 'BYE' || !m.blackId) {
+        counts.set(m.whiteId, (counts.get(m.whiteId) ?? 0) + 1);
+      }
+    }
   }
+  return counts;
+}
 
-  if (divisionId !== 'beginner') {
-    return assignRoomsToMatches(matches, ['Room 1']);
-  }
-
+function assignDay1BeginnerRoomsAndTimes(matches: Match[], checkedInCount: number): Match[] {
   const realIndices: number[] = [];
   matches.forEach((m, idx) => {
     if (m.blackId) realIndices.push(idx);
   });
   const totalReal = realIndices.length;
-  const playerCount = playerCountOverride ?? totalReal * 2;
 
-  const slotForRealIdx = new Map<number, { roomIndex: number; roomName: string; timeSlot: string; groupLabel?: string }>();
+  const slotForRealIdx = new Map<
+    number,
+    { roomIndex: number; roomName: string; timeSlot: string; groupLabel?: string }
+  >();
 
-  if (playerCount <= 24) {
+  if (checkedInCount <= 24) {
     realIndices.forEach((mIdx) => {
       slotForRealIdx.set(mIdx, {
-        roomIndex: 1,
-        roomName: 'Room 2',
+        roomIndex: 0,
+        roomName: 'Room 1',
         timeSlot: '12:30',
+        groupLabel: 'Group 1',
       });
     });
-  } else if (playerCount <= 48) {
-    const split = Math.ceil(totalReal / 2);
+  } else if (checkedInCount <= 48) {
+    const g1Count = Math.min(12, Math.ceil(totalReal / 2));
     realIndices.forEach((mIdx, pos) => {
-      if (pos < split) {
+      if (pos < g1Count) {
         slotForRealIdx.set(mIdx, {
-          roomIndex: 1,
-          roomName: 'Room 2',
+          roomIndex: 0,
+          roomName: 'Room 1',
           timeSlot: '12:30',
           groupLabel: 'Group 1',
         });
       } else {
         slotForRealIdx.set(mIdx, {
-          roomIndex: 1,
-          roomName: 'Room 2',
+          roomIndex: 0,
+          roomName: 'Room 1',
           timeSlot: '12:40',
           groupLabel: 'Group 2',
         });
       }
     });
   } else {
-    const g1End = Math.ceil(totalReal / 3);
-    const g2End = Math.ceil((totalReal * 2) / 3);
+    const g1Count = Math.ceil(totalReal / 3);
+    const g2Count = Math.ceil((totalReal - g1Count) / 2);
     realIndices.forEach((mIdx, pos) => {
-      if (pos < g1End) {
+      if (pos < g1Count) {
         slotForRealIdx.set(mIdx, {
-          roomIndex: 1,
-          roomName: 'Room 2',
+          roomIndex: 0,
+          roomName: 'Room 1',
           timeSlot: '12:30',
           groupLabel: 'Group 1',
         });
-      } else if (pos < g2End) {
+      } else if (pos < g1Count + g2Count) {
         slotForRealIdx.set(mIdx, {
-          roomIndex: 1,
-          roomName: 'Room 2',
+          roomIndex: 0,
+          roomName: 'Room 1',
           timeSlot: '12:40',
           groupLabel: 'Group 2',
         });
       } else {
         slotForRealIdx.set(mIdx, {
-          roomIndex: 0,
-          roomName: 'Room 1',
+          roomIndex: 1,
+          roomName: 'Room 2',
           timeSlot: '12:40',
           groupLabel: 'Group 3',
         });
@@ -1203,9 +1200,9 @@ function assignEliminationRoomsAndTimes(
     if (!slot) {
       return {
         ...m,
-        roomIndex: 1,
-        roomName: 'Room 2',
-        timeSlot: undefined,
+        roomIndex: 0,
+        roomName: 'Room 1',
+        timeSlot: '12:30',
         groupLabel: undefined,
       };
     }
@@ -1215,6 +1212,63 @@ function assignEliminationRoomsAndTimes(
       roomName: slot.roomName,
       timeSlot: slot.timeSlot,
       groupLabel: slot.groupLabel,
+    };
+  });
+}
+
+function assignDay2PlusRoomsAndTime(
+  matches: Match[],
+  divisionId: DivisionId,
+  timeSlot: '12:30' | '12:40'
+): Match[] {
+  if (divisionId === 'expert') {
+    return matches.map((m) => ({
+      ...m,
+      roomIndex: 1,
+      roomName: 'Room 2',
+      timeSlot,
+      groupLabel: undefined,
+    }));
+  }
+
+  if (divisionId !== 'beginner') {
+    return assignRoomsToMatches(matches, ['Room 1']).map((m) => ({ ...m, timeSlot }));
+  }
+
+  const realIndices: number[] = [];
+  matches.forEach((m, idx) => {
+    if (m.blackId) realIndices.push(idx);
+  });
+  const totalPlayable = realIndices.length;
+  const posByMatchIdx = new Map<number, number>();
+  realIndices.forEach((mIdx, pos) => posByMatchIdx.set(mIdx, pos));
+
+  return matches.map((m, idx) => {
+    const pos = posByMatchIdx.get(idx);
+    if (pos === undefined) {
+      return {
+        ...m,
+        roomIndex: 0,
+        roomName: 'Room 1',
+        timeSlot,
+        groupLabel: undefined,
+      };
+    }
+    if (pos < 12) {
+      return {
+        ...m,
+        roomIndex: 0,
+        roomName: 'Room 1',
+        timeSlot,
+        groupLabel: totalPlayable > 12 ? 'Room 1 (1–12)' : undefined,
+      };
+    }
+    return {
+      ...m,
+      roomIndex: 1,
+      roomName: 'Room 2',
+      timeSlot,
+      groupLabel: 'Offloaded to Room 2',
     };
   });
 }
@@ -1235,7 +1289,7 @@ function buildSeedBracketOrder(size: number): number[] {
 function getKnockoutRoundMeta(bracketSize: number): { name: string; stage: Round['stage']; slotPrefix: string } {
   if (bracketSize <= 2) return { name: 'Championship Final', stage: 'FINAL', slotPrefix: 'FINAL' };
   if (bracketSize === 4) return { name: 'Semifinals', stage: 'SEMIFINAL', slotPrefix: 'SF' };
-  if (bracketSize === 8) return { name: 'Quarterfinals', stage: 'KNOCKOUT', slotPrefix: 'QF' };
+  if (bracketSize === 8) return { name: 'Round of 8', stage: 'KNOCKOUT', slotPrefix: 'QF' };
   return { name: `Round of ${bracketSize}`, stage: 'KNOCKOUT', slotPrefix: `R${bracketSize}-` };
 }
 
@@ -1243,17 +1297,185 @@ export function generateInitialKnockoutRound(division: DivisionState): Round | n
   const allStandings = computeStandings(division);
   const hasElimCheckIn =
     division.elimCheckInFinalized || division.players.some((p) => p.elimCheckedIn !== undefined);
-  const standings = hasElimCheckIn
+
+  let standings = hasElimCheckIn
     ? allStandings.filter((r) => r.player.elimCheckedIn === true)
-    : allStandings;
+    : allStandings.filter((r) =>
+        division.checkInDay2Finalized ? isPresentBothDays(r.player) : isPlayerActive(r.player)
+      );
+
+  if (!hasElimCheckIn && division.breakSize >= 2 && division.breakSize < standings.length) {
+    standings = standings.slice(0, division.breakSize);
+  }
+
   if (standings.length < 2) return null;
+
+  const roundNum = division.rounds.length + 1;
+
+  // Beginner live Elimination Check-In pairs ALL checked-in players top-vs-bottom on Day 1
+  if (division.id === 'beginner' && hasElimCheckIn) {
+    const C = standings.length;
+    const matches: Match[] = [];
+
+    if (C === 2) {
+      matches.push({
+        id: `${division.id}-ko-final`,
+        boardNumber: 1,
+        boardLabel: `${division.boardPrefix}1`,
+        roomIndex: 0,
+        roomName: 'Room 1',
+        whiteId: standings[0].player.id,
+        blackId: standings[1].player.id,
+        whiteSeed: 1,
+        blackSeed: 2,
+        result: 'PENDING',
+        stage: 'FINAL',
+        knockoutRoundSize: 2,
+        knockoutSlot: 'FINAL',
+      });
+    } else if (C === 4) {
+      matches.push(
+        {
+          id: `${division.id}-ko-sf1`,
+          boardNumber: 1,
+          boardLabel: `${division.boardPrefix}1`,
+          roomIndex: 0,
+          roomName: 'Room 1',
+          whiteId: standings[0].player.id,
+          blackId: standings[3].player.id,
+          whiteSeed: 1,
+          blackSeed: 4,
+          result: 'PENDING',
+          stage: 'SEMIFINAL',
+          knockoutRoundSize: 4,
+          knockoutSlot: 'SF1',
+        },
+        {
+          id: `${division.id}-ko-sf2`,
+          boardNumber: 2,
+          boardLabel: `${division.boardPrefix}2`,
+          roomIndex: 0,
+          roomName: 'Room 1',
+          whiteId: standings[1].player.id,
+          blackId: standings[2].player.id,
+          whiteSeed: 2,
+          blackSeed: 3,
+          result: 'PENDING',
+          stage: 'SEMIFINAL',
+          knockoutRoundSize: 4,
+          knockoutSlot: 'SF2',
+        }
+      );
+    } else if (C === 3) {
+      matches.push(
+        {
+          id: `${division.id}-ko-sf1`,
+          boardNumber: 1,
+          boardLabel: `${division.boardPrefix}1`,
+          roomIndex: 0,
+          roomName: 'Room 1',
+          whiteId: standings[1].player.id,
+          blackId: standings[2].player.id,
+          whiteSeed: 2,
+          blackSeed: 3,
+          result: 'PENDING',
+          stage: 'SEMIFINAL',
+          knockoutRoundSize: 4,
+          knockoutSlot: 'SF1',
+        },
+        {
+          id: `${division.id}-ko-sf2`,
+          boardNumber: 2,
+          boardLabel: `${division.boardPrefix}2`,
+          roomIndex: 0,
+          roomName: 'Room 1',
+          whiteId: standings[0].player.id,
+          blackId: null,
+          whiteSeed: 1,
+          result: 'BYE',
+          stage: 'SEMIFINAL',
+          knockoutRoundSize: 4,
+          knockoutSlot: 'SF2',
+          lastResultAt: Date.now(),
+        }
+      );
+    } else {
+      const hasBye = C % 2 === 1;
+      const pool = hasBye ? standings.slice(1) : standings;
+      const half = pool.length / 2;
+
+      for (let i = 0; i < half; i++) {
+        const wEntry = pool[i];
+        const bEntry = pool[pool.length - 1 - i];
+        const wSeed = (hasBye ? 2 : 1) + i;
+        const bSeed = C - i;
+        const boardNum = matches.length + 1;
+        const slot = `R1-${boardNum}`;
+        matches.push({
+          id: `${division.id}-ko-d1-${slot.toLowerCase()}`,
+          boardNumber: boardNum,
+          boardLabel: `${division.boardPrefix}${boardNum}`,
+          roomIndex: 0,
+          roomName: 'Room 1',
+          whiteId: wEntry.player.id,
+          blackId: bEntry.player.id,
+          whiteSeed: wSeed,
+          blackSeed: bSeed,
+          result: 'PENDING',
+          stage: 'KNOCKOUT',
+          knockoutRoundSize: C,
+          knockoutSlot: slot,
+        });
+      }
+
+      if (hasBye) {
+        const boardNum = matches.length + 1;
+        const slot = `R1-${boardNum}`;
+        matches.push({
+          id: `${division.id}-ko-d1-${slot.toLowerCase()}`,
+          boardNumber: boardNum,
+          boardLabel: `${division.boardPrefix}${boardNum}`,
+          roomIndex: 0,
+          roomName: 'Room 1',
+          whiteId: standings[0].player.id,
+          blackId: null,
+          whiteSeed: 1,
+          result: 'BYE',
+          stage: 'KNOCKOUT',
+          knockoutRoundSize: C,
+          knockoutSlot: slot,
+          lastResultAt: Date.now(),
+        });
+      }
+    }
+
+    const roundStage: Round['stage'] = C === 2 ? 'FINAL' : C <= 4 ? 'SEMIFINAL' : 'KNOCKOUT';
+    const roundName =
+      C === 2
+        ? 'Championship Final'
+        : C <= 4
+          ? 'Semifinals'
+          : C === 8 || C === 16 || C === 32 || C === 64
+            ? `Round of ${C}`
+            : `Elimination Round 1 (${C} Players)`;
+
+    return {
+      id: `${division.id}-ko-d1`,
+      number: roundNum,
+      name: roundName,
+      stage: roundStage,
+      elimDay: 1,
+      elimTimeSlot: C <= 24 ? '12:30' : 'SPLIT',
+      matches: assignDay1BeginnerRoomsAndTimes(matches, C),
+      createdAt: Date.now(),
+    };
+  }
 
   let bracketSize = 2;
   while (bracketSize < standings.length) {
     bracketSize *= 2;
   }
 
-  const roundNum = division.rounds.length + 1;
   const { name, stage, slotPrefix } = getKnockoutRoundMeta(bracketSize);
   const seedOrder = buildSeedBracketOrder(bracketSize);
   const matches: Match[] = [];
@@ -1272,8 +1494,8 @@ export function generateInitialKnockoutRound(division: DivisionState): Round | n
         id: `${division.id}-ko-${slot.toLowerCase()}`,
         boardNumber: boardNum,
         boardLabel: `${division.boardPrefix}${boardNum}`,
-        roomIndex: 0,
-        roomName: division.rooms[0],
+        roomIndex: division.id === 'expert' ? 1 : 0,
+        roomName: division.id === 'expert' ? 'Room 2' : 'Room 1',
         whiteId: playerA.player.id,
         blackId: playerB.player.id,
         whiteSeed: seedA,
@@ -1290,8 +1512,8 @@ export function generateInitialKnockoutRound(division: DivisionState): Round | n
         id: `${division.id}-ko-${slot.toLowerCase()}`,
         boardNumber: boardNum,
         boardLabel: `${division.boardPrefix}${boardNum}`,
-        roomIndex: 0,
-        roomName: division.rooms[0],
+        roomIndex: division.id === 'expert' ? 1 : 0,
+        roomName: division.id === 'expert' ? 'Room 2' : 'Room 1',
         whiteId: byeEntry.player.id,
         blackId: null,
         whiteSeed: byeSeed,
@@ -1304,18 +1526,30 @@ export function generateInitialKnockoutRound(division: DivisionState): Round | n
     }
   }
 
+  const assignedMatches =
+    division.id === 'expert'
+      ? assignDay2PlusRoomsAndTime(matches, 'expert', '12:30')
+      : division.id === 'beginner'
+        ? assignDay1BeginnerRoomsAndTimes(matches, standings.length)
+        : assignRoomsToMatches(matches, ['Room 1']);
+
   return {
     id: `${division.id}-ko-${bracketSize}`,
     number: roundNum,
     name,
     stage,
-    matches: assignEliminationRoomsAndTimes(matches, division.id, standings.length),
+    elimDay: 1,
+    elimTimeSlot: '12:30',
+    matches: assignedMatches,
     createdAt: Date.now(),
   };
 }
 
 export function generateSemifinalRound(division: DivisionState): Round | null {
-  return generateInitialKnockoutRound({ ...division, breakSize: Math.min(4, division.players.filter(isPlayerActive).length >= 4 ? 4 : 2) });
+  return generateInitialKnockoutRound({
+    ...division,
+    breakSize: Math.min(4, division.players.filter(isPlayerActive).length >= 4 ? 4 : 2),
+  });
 }
 
 export function resolveMatchWinnerLoser(
@@ -1347,117 +1581,317 @@ export function resolveMatchWinnerLoser(
   return { winnerId: null, loserId: null };
 }
 
+export function generateEliminationRoundForSlot(
+  division: DivisionState,
+  elimDay: number,
+  timeSlot: '12:30' | '12:40'
+): Round | null {
+  const koRounds = getKnockoutRounds(division);
+  if (koRounds.length === 0) return null;
+
+  const latest = koRounds[koRounds.length - 1];
+  if (!isRoundCompleted(latest) || latest.stage === 'FINAL') return null;
+
+  if (latest.stage === 'SEMIFINAL') {
+    const sf1 = latest.matches.find((m) => m.knockoutSlot === 'SF1') ?? latest.matches[0];
+    const sf2 = latest.matches.find((m) => m.knockoutSlot === 'SF2') ?? latest.matches[1];
+    if (!sf1 || !sf2) return null;
+
+    const r1 = resolveMatchWinnerLoser(sf1);
+    const r2 = resolveMatchWinnerLoser(sf2);
+    if (!r1.winnerId || !r2.winnerId) return null;
+
+    const roundNum = division.rounds.length + 1;
+    const matches: Match[] = [
+      {
+        id: `${division.id}-ko-final`,
+        boardNumber: 1,
+        boardLabel: `${division.boardPrefix}1`,
+        roomIndex: division.id === 'expert' ? 1 : 0,
+        roomName: division.id === 'expert' ? 'Room 2' : 'Room 1',
+        whiteId: r1.winnerId,
+        blackId: r2.winnerId,
+        whiteSeed: r1.winnerSeed,
+        blackSeed: r2.winnerSeed,
+        result: 'PENDING',
+        stage: 'FINAL',
+        knockoutRoundSize: 2,
+        knockoutSlot: 'FINAL',
+      },
+    ];
+
+    if (r1.loserId && r2.loserId) {
+      matches.push({
+        id: `${division.id}-ko-third`,
+        boardNumber: 2,
+        boardLabel: `${division.boardPrefix}2`,
+        roomIndex: division.id === 'expert' ? 1 : 0,
+        roomName: division.id === 'expert' ? 'Room 2' : 'Room 1',
+        whiteId: r1.loserId,
+        blackId: r2.loserId,
+        whiteSeed: r1.loserSeed,
+        blackSeed: r2.loserSeed,
+        result: 'PENDING',
+        stage: 'FINAL',
+        knockoutRoundSize: 2,
+        knockoutSlot: 'THIRD_PLACE',
+      });
+    }
+
+    return {
+      id: `${division.id}-final`,
+      number: roundNum,
+      name: 'Championship & 3rd Place',
+      stage: 'FINAL',
+      elimDay,
+      elimTimeSlot: timeSlot,
+      matches: assignDay2PlusRoomsAndTime(matches, division.id, timeSlot),
+      createdAt: Date.now(),
+    };
+  }
+
+  // Advance winners of KNOCKOUT sorted by standing rank (best vs worst, 2nd best vs 2nd worst, etc.)
+  const rawWinners = latest.matches.map(resolveMatchWinnerLoser);
+  if (rawWinners.some((w) => !w.winnerId)) return null;
+
+  const standings = computeStandings(division);
+  const rankMap = new Map(standings.map((s) => [s.player.id, s.rank]));
+
+  const advancing = rawWinners
+    .map((w) => ({
+      playerId: w.winnerId!,
+      seed: rankMap.get(w.winnerId!) ?? w.winnerSeed ?? 9999,
+    }))
+    .sort((a, b) => a.seed - b.seed);
+
+  const K = advancing.length;
+  const roundNum = division.rounds.length + 1;
+  const matches: Match[] = [];
+
+  if (K === 2) {
+    matches.push({
+      id: `${division.id}-ko-final`,
+      boardNumber: 1,
+      boardLabel: `${division.boardPrefix}1`,
+      roomIndex: division.id === 'expert' ? 1 : 0,
+      roomName: division.id === 'expert' ? 'Room 2' : 'Room 1',
+      whiteId: advancing[0].playerId,
+      blackId: advancing[1].playerId,
+      whiteSeed: advancing[0].seed,
+      blackSeed: advancing[1].seed,
+      result: 'PENDING',
+      stage: 'FINAL',
+      knockoutRoundSize: 2,
+      knockoutSlot: 'FINAL',
+    });
+
+    return {
+      id: `${division.id}-final`,
+      number: roundNum,
+      name: 'Championship Final',
+      stage: 'FINAL',
+      elimDay,
+      elimTimeSlot: timeSlot,
+      matches: assignDay2PlusRoomsAndTime(matches, division.id, timeSlot),
+      createdAt: Date.now(),
+    };
+  }
+
+  const priorByes = countPriorElimByes(division);
+  const pickByeIndex = (list: typeof advancing): number => {
+    let bestIdx = 0;
+    for (let i = 1; i < list.length; i++) {
+      const bCur = priorByes.get(list[i].playerId) ?? 0;
+      const bBest = priorByes.get(list[bestIdx].playerId) ?? 0;
+      if (bCur < bBest || (bCur === bBest && list[i].seed < list[bestIdx].seed)) {
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  };
+
+  if (K === 4) {
+    matches.push(
+      {
+        id: `${division.id}-ko-sf1`,
+        boardNumber: 1,
+        boardLabel: `${division.boardPrefix}1`,
+        roomIndex: division.id === 'expert' ? 1 : 0,
+        roomName: division.id === 'expert' ? 'Room 2' : 'Room 1',
+        whiteId: advancing[0].playerId,
+        blackId: advancing[3].playerId,
+        whiteSeed: advancing[0].seed,
+        blackSeed: advancing[3].seed,
+        result: 'PENDING',
+        stage: 'SEMIFINAL',
+        knockoutRoundSize: 4,
+        knockoutSlot: 'SF1',
+      },
+      {
+        id: `${division.id}-ko-sf2`,
+        boardNumber: 2,
+        boardLabel: `${division.boardPrefix}2`,
+        roomIndex: division.id === 'expert' ? 1 : 0,
+        roomName: division.id === 'expert' ? 'Room 2' : 'Room 1',
+        whiteId: advancing[1].playerId,
+        blackId: advancing[2].playerId,
+        whiteSeed: advancing[1].seed,
+        blackSeed: advancing[2].seed,
+        result: 'PENDING',
+        stage: 'SEMIFINAL',
+        knockoutRoundSize: 4,
+        knockoutSlot: 'SF2',
+      }
+    );
+
+    return {
+      id: `${division.id}-ko-4`,
+      number: roundNum,
+      name: 'Semifinals',
+      stage: 'SEMIFINAL',
+      elimDay,
+      elimTimeSlot: timeSlot,
+      matches: assignDay2PlusRoomsAndTime(matches, division.id, timeSlot),
+      createdAt: Date.now(),
+    };
+  }
+
+  if (K === 3) {
+    const byeIdx = pickByeIndex(advancing);
+    const byePlayer = advancing[byeIdx];
+    const pair = advancing.filter((_, idx) => idx !== byeIdx);
+    matches.push(
+      {
+        id: `${division.id}-ko-sf1`,
+        boardNumber: 1,
+        boardLabel: `${division.boardPrefix}1`,
+        roomIndex: division.id === 'expert' ? 1 : 0,
+        roomName: division.id === 'expert' ? 'Room 2' : 'Room 1',
+        whiteId: pair[0].playerId,
+        blackId: pair[1].playerId,
+        whiteSeed: pair[0].seed,
+        blackSeed: pair[1].seed,
+        result: 'PENDING',
+        stage: 'SEMIFINAL',
+        knockoutRoundSize: 4,
+        knockoutSlot: 'SF1',
+      },
+      {
+        id: `${division.id}-ko-sf2`,
+        boardNumber: 2,
+        boardLabel: `${division.boardPrefix}2`,
+        roomIndex: division.id === 'expert' ? 1 : 0,
+        roomName: division.id === 'expert' ? 'Room 2' : 'Room 1',
+        whiteId: byePlayer.playerId,
+        blackId: null,
+        whiteSeed: byePlayer.seed,
+        result: 'BYE',
+        stage: 'SEMIFINAL',
+        knockoutRoundSize: 4,
+        knockoutSlot: 'SF2',
+        lastResultAt: Date.now(),
+      }
+    );
+
+    return {
+      id: `${division.id}-ko-4`,
+      number: roundNum,
+      name: 'Semifinals',
+      stage: 'SEMIFINAL',
+      elimDay,
+      elimTimeSlot: timeSlot,
+      matches: assignDay2PlusRoomsAndTime(matches, division.id, timeSlot),
+      createdAt: Date.now(),
+    };
+  }
+
+  // K > 4: pair top-vs-bottom, with at most 1 BYE if K is odd
+  let byeEntry: (typeof advancing)[number] | null = null;
+  let pool = advancing;
+  if (K % 2 === 1) {
+    const byeIdx = pickByeIndex(advancing);
+    byeEntry = advancing[byeIdx];
+    pool = advancing.filter((_, idx) => idx !== byeIdx);
+  }
+
+  const slotPrefix = K === 8 ? 'QF' : `R${K}-`;
+  const half = pool.length / 2;
+  for (let i = 0; i < half; i++) {
+    const w = pool[i];
+    const b = pool[pool.length - 1 - i];
+    const boardNum = matches.length + 1;
+    const slot = `${slotPrefix}${boardNum}`;
+    matches.push({
+      id: `${division.id}-ko-d${elimDay}-${timeSlot.replace(':', '')}-${slot.toLowerCase()}`,
+      boardNumber: boardNum,
+      boardLabel: `${division.boardPrefix}${boardNum}`,
+      roomIndex: division.id === 'expert' ? 1 : 0,
+      roomName: division.id === 'expert' ? 'Room 2' : 'Room 1',
+      whiteId: w.playerId,
+      blackId: b.playerId,
+      whiteSeed: w.seed,
+      blackSeed: b.seed,
+      result: 'PENDING',
+      stage: 'KNOCKOUT',
+      knockoutRoundSize: K,
+      knockoutSlot: slot,
+    });
+  }
+
+  if (byeEntry) {
+    const boardNum = matches.length + 1;
+    const slot = `${slotPrefix}${boardNum}`;
+    matches.push({
+      id: `${division.id}-ko-d${elimDay}-${timeSlot.replace(':', '')}-${slot.toLowerCase()}`,
+      boardNumber: boardNum,
+      boardLabel: `${division.boardPrefix}${boardNum}`,
+      roomIndex: division.id === 'expert' ? 1 : 0,
+      roomName: division.id === 'expert' ? 'Room 2' : 'Room 1',
+      whiteId: byeEntry.playerId,
+      blackId: null,
+      whiteSeed: byeEntry.seed,
+      result: 'BYE',
+      stage: 'KNOCKOUT',
+      knockoutRoundSize: K,
+      knockoutSlot: slot,
+      lastResultAt: Date.now(),
+    });
+  }
+
+  const roundName =
+    K === 8
+      ? 'Round of 8'
+      : K === 16
+        ? 'Round of 16'
+        : K === 32
+          ? 'Round of 32'
+          : `Elimination Round ${koRounds.length + 1} (${K} Players)`;
+
+  return {
+    id: `${division.id}-ko-d${elimDay}-${timeSlot.replace(':', '')}-${koRounds.length + 1}`,
+    number: roundNum,
+    name: roundName,
+    stage: 'KNOCKOUT',
+    elimDay,
+    elimTimeSlot: timeSlot,
+    matches: assignDay2PlusRoomsAndTime(matches, division.id, timeSlot),
+    createdAt: Date.now(),
+  };
+}
+
 export function generateNextKnockoutRound(division: DivisionState): Round | null {
   const koRounds = getKnockoutRounds(division);
   if (koRounds.length === 0) {
     return generateInitialKnockoutRound(division);
   }
   const latest = koRounds[koRounds.length - 1];
-  if (!isRoundCompleted(latest) || latest.stage === 'FINAL') return null;
-
-  if (latest.stage === 'SEMIFINAL') {
-    return generateFinalRound(division);
-  }
-
-  // Advance winners of KNOCKOUT (e.g. R16 -> QF -> SF)
-  const winners = latest.matches.map(resolveMatchWinnerLoser);
-  if (winners.some((w) => !w.winnerId)) return null;
-
-  const nextBracketSize = latest.matches.length; // e.g. 4 matches in QF -> 4 players in SF
-  const { name, stage, slotPrefix } = getKnockoutRoundMeta(nextBracketSize);
-  const roundNum = division.rounds.length + 1;
-  const matches: Match[] = [];
-
-  for (let i = 0; i < winners.length; i += 2) {
-    const w1 = winners[i];
-    const w2 = winners[i + 1];
-    if (!w1?.winnerId || !w2?.winnerId) continue;
-    const boardNum = matches.length + 1;
-    const slot = nextBracketSize <= 2 ? 'FINAL' : `${slotPrefix}${boardNum}`;
-    matches.push({
-      id: `${division.id}-ko-${slot.toLowerCase()}`,
-      boardNumber: boardNum,
-      boardLabel: `${division.boardPrefix}${boardNum}`,
-      roomIndex: 0,
-      roomName: division.rooms[0],
-      whiteId: w1.winnerId,
-      blackId: w2.winnerId,
-      whiteSeed: w1.winnerSeed,
-      blackSeed: w2.winnerSeed,
-      result: 'PENDING',
-      stage,
-      knockoutRoundSize: nextBracketSize,
-      knockoutSlot: slot,
-    });
-  }
-
-  return {
-    id: `${division.id}-ko-${nextBracketSize}`,
-    number: roundNum,
-    name,
-    stage,
-    matches: assignEliminationRoomsAndTimes(matches, division.id),
-    createdAt: Date.now(),
-  };
+  return generateEliminationRoundForSlot(division, (latest.elimDay ?? 1) + 1, '12:30');
 }
 
 export function generateFinalRound(division: DivisionState): Round | null {
   const sfRound = division.rounds.find((r) => r.stage === 'SEMIFINAL');
   if (!sfRound || !isRoundCompleted(sfRound)) return null;
-
-  const sf1 = sfRound.matches.find((m) => m.knockoutSlot === 'SF1');
-  const sf2 = sfRound.matches.find((m) => m.knockoutSlot === 'SF2');
-  if (!sf1 || !sf2) return null;
-
-  const r1 = resolveMatchWinnerLoser(sf1);
-  const r2 = resolveMatchWinnerLoser(sf2);
-  if (!r1.winnerId || !r2.winnerId) return null;
-
-  const roundNum = division.rounds.length + 1;
-  const matches: Match[] = [
-    {
-      id: `${division.id}-ko-final`,
-      boardNumber: 1,
-      boardLabel: `${division.boardPrefix}1`,
-      roomIndex: 0,
-      roomName: division.rooms[0],
-      whiteId: r1.winnerId,
-      blackId: r2.winnerId,
-      whiteSeed: r1.winnerSeed,
-      blackSeed: r2.winnerSeed,
-      result: 'PENDING',
-      stage: 'FINAL',
-      knockoutRoundSize: 2,
-      knockoutSlot: 'FINAL',
-    },
-  ];
-
-  if (r1.loserId && r2.loserId) {
-    matches.push({
-      id: `${division.id}-ko-third`,
-      boardNumber: 2,
-      boardLabel: `${division.boardPrefix}2`,
-      roomIndex: 1,
-      roomName: division.rooms[1],
-      whiteId: r1.loserId,
-      blackId: r2.loserId,
-      whiteSeed: r1.loserSeed,
-      blackSeed: r2.loserSeed,
-      result: 'PENDING',
-      stage: 'FINAL',
-      knockoutRoundSize: 2,
-      knockoutSlot: 'THIRD_PLACE',
-    });
-  }
-
-  return {
-    id: `${division.id}-final`,
-    number: roundNum,
-    name: 'Championship & 3rd Place',
-    stage: 'FINAL',
-    matches: assignEliminationRoomsAndTimes(matches, division.id),
-    createdAt: Date.now(),
-  };
+  return generateEliminationRoundForSlot(division, (sfRound.elimDay ?? 1) + 1, '12:30');
 }
 
 export function computePodium(division: DivisionState): PodiumSlots {
@@ -1475,8 +1909,21 @@ export function computePodium(division: DivisionState): PodiumSlots {
 
   const first = fRes.winnerId ? playerMap.get(fRes.winnerId) ?? null : null;
   const second = fRes.loserId ? playerMap.get(fRes.loserId) ?? null : null;
-  const third = tRes.winnerId ? playerMap.get(tRes.winnerId) ?? null : null;
+  let third = tRes.winnerId ? playerMap.get(tRes.winnerId) ?? null : null;
   const fourth = tRes.loserId ? playerMap.get(tRes.loserId) ?? null : null;
+
+  if (!thirdMatch && !third) {
+    const sfRound = division.rounds.find((r) => r.stage === 'SEMIFINAL');
+    if (sfRound) {
+      for (const m of sfRound.matches) {
+        const res = resolveMatchWinnerLoser(m);
+        if (res.loserId) {
+          third = playerMap.get(res.loserId) ?? null;
+          break;
+        }
+      }
+    }
+  }
 
   return {
     first,

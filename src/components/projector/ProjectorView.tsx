@@ -176,15 +176,22 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
 
   const getActiveRoundMatches = (div: DivisionState) => {
     const selectedRound = state.projectorRound ?? 'AUTO';
+    const roomMatches = (r: (typeof div.rounds)[number]) =>
+      (projectorRoom === 'All Rooms'
+        ? r.matches
+        : r.matches.filter((m) => (m.roomName || 'Room 1') === projectorRoom)
+      ).filter((m) => m.blackId !== null);
+
     const activeRound =
       selectedRound === 'AUTO'
-        ? div.rounds.find((r) => !r.matches.every(isMatchCompleted)) ?? div.rounds[div.rounds.length - 1]
+        ? div.rounds.find((r) => {
+            const rm = roomMatches(r);
+            return rm.length > 0 && !rm.every(isMatchCompleted);
+          }) ??
+          [...div.rounds].reverse().find((r) => roomMatches(r).length > 0) ??
+          div.rounds[div.rounds.length - 1]
         : div.rounds.find((r) => r.number === selectedRound) ?? div.rounds[div.rounds.length - 1];
-    const allMatches = activeRound?.matches ?? [];
-    const matches =
-      projectorRoom === 'All Rooms'
-        ? allMatches
-        : allMatches.filter((m) => (m.roomName || 'Room 1') === projectorRoom);
+    const matches = activeRound ? roomMatches(activeRound) : [];
     return { activeRound, matches };
   };
 
@@ -514,7 +521,6 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
               <option value="All Rooms">All Rooms</option>
               <option value="Room 1">Room 1</option>
               <option value="Room 2">Room 2</option>
-              <option value="Late Check-In">Late Check-In</option>
             </select>
             <select
               aria-label="Projector Round"
@@ -529,7 +535,7 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
               }}
             >
               <option value="AUTO">Auto (Active Round)</option>
-              {[1, 2, 3, 4].map((rNum) => (
+              {[1, 2, 3].map((rNum) => (
                 <option key={rNum} value={String(rNum)}>
                   Round {rNum}
                 </option>
@@ -588,6 +594,10 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
               projectorRoom !== 'All Rooms' && getActiveRoundMatches(state.divisions.expert).matches.length === 0 ? (
                 <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
                   {renderZonePairings(state.divisions.beginner, 12)}
+                </div>
+              ) : projectorRoom !== 'All Rooms' && getActiveRoundMatches(state.divisions.beginner).matches.length === 0 ? (
+                <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
+                  {renderZonePairings(state.divisions.expert, 12)}
                 </div>
               ) : (
                 <div className="proj-split-grid">

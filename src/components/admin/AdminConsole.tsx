@@ -30,6 +30,7 @@ import {
   computeStandings,
   finalizeBothRound1CheckIn,
   finalizeRoundCheckIn,
+  generateEliminationRoundForSlot,
   generateInitialKnockoutRound,
   generateNextKnockoutRound,
   generateNextPrelimRound,
@@ -73,14 +74,31 @@ export function AdminConsole({
   onSwitchRoom,
 }: AdminConsoleProps) {
   const isLateCheckIn = selectedRoom === 'Late Check-In';
+  const prelimsAllDone = (['expert', 'beginner'] as const).every((id) => {
+    const div = state.divisions[id];
+    const p = getPrelimRounds(div);
+    return p.length >= div.swissRoundCount && p.every(isRoundCompleted);
+  });
+  const anyKoRounds =
+    getKnockoutRounds(state.divisions.expert).length > 0 ||
+    getKnockoutRounds(state.divisions.beginner).length > 0;
+
   const [tab, setTab] = useState<AdminTab>(() => {
     if (selectedRoom === 'Late Check-In') {
       return state.divisions.lateCheckIn.rounds.length === 0 ? 'checkin' : 'pairings';
+    }
+    if (prelimsAllDone) {
+      if (selectedRoom === 'Room 1' && !state.divisions.beginner.elimCheckInFinalized) return 'checkin';
+      if (selectedRoom === 'Room 2' && !state.divisions.expert.elimCheckInFinalized) return 'checkin';
+      return 'pairings';
     }
     return state.divisions.expert.rounds.length === 0 && state.divisions.beginner.rounds.length === 0
       ? 'checkin'
       : 'pairings';
   });
+  const [viewMode, setViewMode] = useState<'PRELIMS' | number>(() =>
+    prelimsAllDone || anyKoRounds ? state.currentElimDay ?? 1 : 'PRELIMS'
+  );
   const [divFilter, setDivFilter] = useState<'both' | DivisionId>('both');
   const [roomFilter, setRoomFilter] = useState<string>(
     selectedRoom === 'All Rooms' ? 'all' : selectedRoom
@@ -215,21 +233,110 @@ export function AdminConsole({
   };
 
   const handleFinalizeElimCheckInAndDraw = (divId: DivisionId) => {
-    updateDivision(divId, (div) => {
+    onUpdateState((prev) => {
+      const div = prev.divisions[divId];
       const updatedDiv: DivisionState = {
         ...div,
         elimCheckInFinalized: true,
         players: div.players.map((p) => ({ ...p, elimCheckedIn: p.elimCheckedIn === true })),
       };
       const koRound = generateInitialKnockoutRound(updatedDiv);
-      if (!koRound) return updatedDiv;
       return {
-        ...updatedDiv,
-        rounds: [...updatedDiv.rounds, koRound],
+        ...prev,
+        isDemo: false,
+        currentElimDay: Math.max(prev.currentElimDay ?? 1, 1),
+        divisions: {
+          ...prev.divisions,
+          [divId]: koRound
+            ? { ...updatedDiv, rounds: [...updatedDiv.rounds, koRound] }
+            : updatedDiv,
+        },
       };
     });
     setSelectedRoundIdx((prev) => ({ ...prev, [divId]: null }));
+    setViewMode(1);
     setTab('pairings');
+  };
+
+  const handleGenerate1240Slot = (divId: DivisionId, elimDay: number) => {
+    onUpdateState((prev) => {
+      const div = prev.divisions[divId];
+      const nextRound = generateEliminationRoundForSlot(div, elimDay, '12:40');
+      if (!nextRound) return prev;
+      return {
+        ...prev,
+        isDemo: false,
+        divisions: {
+          ...prev.divisions,
+          [divId]: {
+            ...div,
+            rounds: [...div.rounds, nextRound],
+          },
+        },
+      };
+    });
+  };
+
+  const handleProceedToNextElimDay = (nextDay: number) => {
+    onUpdateState((prev) => {
+      const nextDiv = (div: DivisionState): DivisionState => {
+        const finalRound = div.rounds.find((r) => r.stage === 'FINAL');
+        if (finalRound && isRoundCompleted(finalRound)) return div;
+        const alreadyHasSlot = div.rounds.some(
+          (r) => r.stage !== 'PRELIM' && r.elimDay === nextDay && r.elimTimeSlot === '12:30'
+        );
+        if (alreadyHasSlot) return div;
+        const nextRound = generateEliminationRoundForSlot(div, nextDay, '12:30');
+        if (!nextRound) return div;
+        return {
+          ...div,
+          rounds: [...div.rounds, nextRound],
+        };
+      };
+
+      return {
+        ...prev,
+        isDemo: false,
+        currentElimDay: nextDay,
+        divisions: {
+          ...prev.divisions,
+          expert: nextDiv(prev.divisions.expert),
+          beginner: nextDiv(prev.divisions.beginner),
+        },
+      };
+    });
+    setViewMode(nextDay);
+  };
+
+  const handleResetEliminationOnly = () => {
+    if (
+      !window.confirm(
+        'Reset all Elimination check-ins and brackets while keeping Prelim Rounds 1–3 and standings?'
+      )
+    ) {
+      return;
+    }
+    const resetElimDiv = (div: DivisionState): DivisionState => ({
+      ...div,
+      elimCheckInFinalized: false,
+      rounds: getPrelimRounds(div),
+      players: div.players.map((p) => ({
+        ...p,
+        elimCheckedIn: undefined,
+      })),
+    });
+
+    onUpdateState((prev) => ({
+      ...prev,
+      currentElimDay: 1,
+      divisions: {
+        ...prev.divisions,
+        expert: resetElimDiv(prev.divisions.expert),
+        beginner: resetElimDiv(prev.divisions.beginner),
+      },
+    }));
+    setViewMode(1);
+    setTab('checkin');
   };
 
   const handleGenerateNext = (divId: DivisionId) => {
@@ -491,6 +598,7 @@ export function AdminConsole({
       }
       return {
         ...prev,
+        currentElimDay: 1,
         divisions: {
           ...prev.divisions,
           expert: resetDiv(prev.divisions.expert),
@@ -499,6 +607,7 @@ export function AdminConsole({
       };
     });
     setSelectedRoundIdx({ expert: null, beginner: null, lateCheckIn: null });
+    setViewMode('PRELIMS');
     setTab('checkin');
   };
 
@@ -901,6 +1010,363 @@ export function AdminConsole({
             </tbody>
           </table>
         )}
+      </div>
+    );
+  };
+
+  const renderEliminationDayView = (viewDay: number) => {
+    const expert = state.divisions.expert;
+    const beginner = state.divisions.beginner;
+    const activeElimDay = state.currentElimDay ?? 1;
+    const expertMap = new Map(expert.players.map((p) => [p.id, p]));
+    const beginnerMap = new Map(beginner.players.map((p) => [p.id, p]));
+
+    const isDivFinished = (div: DivisionState) => {
+      const fin = div.rounds.find((r) => r.stage === 'FINAL');
+      return Boolean(fin && isRoundCompleted(fin));
+    };
+
+    const isDayCompleteForDiv = (div: DivisionState, day: number): boolean => {
+      if (isDivFinished(div)) return true;
+      const dayRounds = getKnockoutRounds(div).filter((r) => (r.elimDay ?? 1) === day);
+      if (day === 1) {
+        return Boolean(div.elimCheckInFinalized && dayRounds.length > 0 && dayRounds.every(isRoundCompleted));
+      }
+      const slot1230 = dayRounds.find((r) => r.elimTimeSlot === '12:30');
+      if (!slot1230 || !isRoundCompleted(slot1230)) return false;
+      if (slot1230.stage === 'FINAL') return true;
+      const slot1240 = dayRounds.find((r) => r.elimTimeSlot === '12:40');
+      return Boolean(slot1240 && isRoundCompleted(slot1240));
+    };
+
+    const bothDivisionsFinished = isDivFinished(expert) && isDivFinished(beginner);
+    const canProceedToNextDay =
+      viewDay === activeElimDay &&
+      !bothDivisionsFinished &&
+      isDayCompleteForDiv(expert, activeElimDay) &&
+      isDayCompleteForDiv(beginner, activeElimDay);
+
+    const allDayRounds: Array<{ div: DivisionState; round: Round; pMap: Map<string, Player> }> = [];
+    for (const r of getKnockoutRounds(expert)) {
+      if ((r.elimDay ?? 1) === viewDay) allDayRounds.push({ div: expert, round: r, pMap: expertMap });
+    }
+    for (const r of getKnockoutRounds(beginner)) {
+      if ((r.elimDay ?? 1) === viewDay) allDayRounds.push({ div: beginner, round: r, pMap: beginnerMap });
+    }
+
+    const r1Playable = allDayRounds.flatMap(({ round }) =>
+      round.matches.filter((m) => m.blackId !== null && m.roomName === 'Room 1')
+    );
+    const r2Playable = allDayRounds.flatMap(({ round }) =>
+      round.matches.filter((m) => m.blackId !== null && m.roomName === 'Room 2')
+    );
+
+    const q = searchQuery.trim().toLowerCase();
+
+    const renderTimeSlotPanel = (slotTime: '12:30' | '12:40') => {
+      const slotItems: Array<{ div: DivisionState; round: Round; match: Match; pMap: Map<string, Player> }> = [];
+      for (const { div, round, pMap } of allDayRounds) {
+        if (divFilter !== 'both' && div.id !== divFilter) continue;
+        for (const m of round.matches) {
+          if (m.timeSlot !== slotTime) continue;
+          if (roomFilter !== 'all' && m.roomName !== roomFilter) continue;
+          if (q) {
+            const wName = pMap.get(m.whiteId)?.name.toLowerCase() ?? '';
+            const bName = m.blackId ? pMap.get(m.blackId)?.name.toLowerCase() ?? '' : 'bye';
+            const gName = (m.groupLabel ?? '').toLowerCase();
+            if (
+              !m.boardLabel.toLowerCase().includes(q) &&
+              !wName.includes(q) &&
+              !bName.includes(q) &&
+              !gName.includes(q) &&
+              !div.name.toLowerCase().includes(q)
+            ) {
+              continue;
+            }
+          }
+          slotItems.push({ div, round, match: m, pMap });
+        }
+      }
+
+      const playableItems = slotItems.filter((item) => item.match.blackId !== null);
+      const byeItems = slotItems.filter((item) => item.match.blackId === null);
+      const doneCount = playableItems.filter((item) => isMatchCompleted(item.match)).length;
+
+      // Day 2+ 12:40 generation buttons
+      const slot1240Generators: DivisionState[] = [];
+      if (slotTime === '12:40' && viewDay >= 2) {
+        const candidateDivs: DivisionState[] =
+          selectedRoom === 'Room 1'
+            ? [beginner]
+            : selectedRoom === 'Room 2'
+              ? [expert]
+              : [beginner, expert];
+        for (const d of candidateDivs) {
+          if (isDivFinished(d)) continue;
+          const has1240 = getKnockoutRounds(d).some(
+            (r) => (r.elimDay ?? 1) === viewDay && r.elimTimeSlot === '12:40'
+          );
+          const slot1230 = getKnockoutRounds(d).find(
+            (r) => (r.elimDay ?? 1) === viewDay && r.elimTimeSlot === '12:30'
+          );
+          if (!has1240 && slot1230 && slot1230.stage !== 'FINAL') {
+            slot1240Generators.push(d);
+          }
+        }
+      }
+
+      const showDay1CheckInPrompt =
+        slotTime === '12:30' &&
+        viewDay === 1 &&
+        ((selectedRoom === 'Room 1' && !beginner.elimCheckInFinalized) ||
+          (selectedRoom === 'Room 2' && !expert.elimCheckInFinalized) ||
+          (selectedRoom === 'All Rooms' && (!beginner.elimCheckInFinalized || !expert.elimCheckInFinalized)));
+
+      return (
+        <div className="panel" key={slotTime} style={{ marginBottom: 16 }}>
+          <div className="panel-header">
+            <div className="panel-title">
+              <span style={{ fontSize: 15, fontWeight: 800, color: '#111827' }}>{slotTime}</span>
+              <span className="admin-badge mono">
+                {doneCount}/{playableItems.length} done
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              {showDay1CheckInPrompt && (
+                <button className="btn btn-sm btn-primary" onClick={() => setTab('checkin')}>
+                  Go to Elimination Check-In →
+                </button>
+              )}
+              {slot1240Generators.map((d) => {
+                const slot1230 = getKnockoutRounds(d).find(
+                  (r) => (r.elimDay ?? 1) === viewDay && r.elimTimeSlot === '12:30'
+                );
+                const ready = Boolean(slot1230 && isRoundCompleted(slot1230));
+                return (
+                  <button
+                    key={d.id}
+                    className="btn btn-sm btn-primary"
+                    disabled={!ready}
+                    title={
+                      ready
+                        ? `Generate 12:40 ${d.name} pairings`
+                        : `Finish all 12:30 ${d.name} boards first`
+                    }
+                    onClick={() => handleGenerate1240Slot(d.id, viewDay)}
+                  >
+                    Generate 12:40 {d.name} Pairings →
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {playableItems.length === 0 ? (
+            <div style={{ padding: 24, textAlign: 'center', color: '#6b7280', fontSize: 13 }}>
+              {viewDay === 1 && slotTime === '12:30'
+                ? 'Awaiting Elimination Check-In to generate Day 1 pairings.'
+                : viewDay >= 2 && slotTime === '12:40' && slot1240Generators.length > 0
+                  ? 'Finish all 12:30 boards, then click "Generate 12:40 Pairings" above.'
+                  : `No ${slotTime} matches scheduled in ${roomFilter === 'all' ? 'any room' : roomFilter}.`}
+            </div>
+          ) : (
+            <table className="match-table">
+              <thead>
+                <tr>
+                  <th style={{ width: 96 }}>Bd / Div</th>
+                  <th>White</th>
+                  <th style={{ textAlign: 'center', width: 250 }}>Result</th>
+                  <th>Black</th>
+                  <th style={{ width: 78, textAlign: 'right' }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {playableItems.map(({ div, round, match: m, pMap }) => {
+                  const white = pMap.get(m.whiteId);
+                  const black = m.blackId ? pMap.get(m.blackId) : null;
+                  const wPts = standingsMap.get(m.whiteId) ?? 0;
+                  const bPts = m.blackId ? standingsMap.get(m.blackId) ?? 0 : 0;
+
+                  return (
+                    <tr key={m.id}>
+                      <td className="mono" style={{ fontWeight: 700 }}>
+                        <div>{m.boardLabel}</div>
+                        <div style={{ fontSize: 10, color: '#374151', fontWeight: 600 }}>
+                          {div.id === 'expert' ? 'Expert' : 'Beginner'} • {round.name}
+                        </div>
+                        <div style={{ fontSize: 10, color: '#6b7280', fontWeight: 500 }}>
+                          {m.roomName}
+                          {m.groupLabel ? ` • ${m.groupLabel}` : ''}
+                        </div>
+                      </td>
+                      <td>
+                        <div className="player-cell-name">
+                          {white?.name ?? 'TBD'}
+                          {m.whiteSeed ? ` (#${m.whiteSeed})` : ''}
+                        </div>
+                        <div className="player-cell-meta">
+                          {white?.classRoom} • {wPts} pts
+                        </div>
+                      </td>
+                      <td style={{ textAlign: 'center' }}>
+                        <div className="score-seg">
+                          <button
+                            className={`score-btn ${m.result === 'W_WIN' ? 'active-w' : ''}`}
+                            onClick={() => handleSetResult(div.id, round.id, m.id, 'W_WIN')}
+                          >
+                            1–0
+                          </button>
+                          <button
+                            className={`score-btn ${m.result === 'BLITZ_LIVE' ? 'active-blitz' : ''}`}
+                            onClick={() => handleSetResult(div.id, round.id, m.id, 'BLITZ_LIVE')}
+                            title="Drawn in regulation: 3m swap-color blitz tiebreak"
+                          >
+                            ⚡3m
+                          </button>
+                          <button
+                            className={`score-btn ${m.result === 'W_TB' ? 'active-w' : ''}`}
+                            onClick={() => handleSetResult(div.id, round.id, m.id, 'W_TB')}
+                          >
+                            W TB
+                          </button>
+                          <button
+                            className={`score-btn ${m.result === 'B_TB' ? 'active-b' : ''}`}
+                            onClick={() => handleSetResult(div.id, round.id, m.id, 'B_TB')}
+                          >
+                            B TB
+                          </button>
+                          <button
+                            className={`score-btn ${m.result === 'B_WIN' ? 'active-b' : ''}`}
+                            onClick={() => handleSetResult(div.id, round.id, m.id, 'B_WIN')}
+                          >
+                            0–1
+                          </button>
+                        </div>
+                      </td>
+                      <td>
+                        <div className="player-cell-name">
+                          {black?.name ?? 'TBD'}
+                          {m.blackSeed ? ` (#${m.blackSeed})` : ''}
+                        </div>
+                        <div className="player-cell-meta">
+                          {black?.classRoom} • {bPts} pts
+                        </div>
+                      </td>
+                      <td style={{ textAlign: 'right' }}>
+                        <div style={{ display: 'inline-flex', gap: 4 }}>
+                          <button
+                            className="btn btn-sm"
+                            onClick={() => handleSwapColors(div.id, round.id, m.id)}
+                            title="Swap White & Black"
+                          >
+                            <ArrowLeftRight size={12} />
+                          </button>
+                          <button
+                            className="btn btn-sm"
+                            onClick={() => handleRandomColors(div.id, round.id, m.id)}
+                            title="Random Color Draw"
+                          >
+                            <Shuffle size={12} />
+                          </button>
+                          <select
+                            aria-label="More match actions"
+                            className="input"
+                            style={{ padding: '3px 4px', fontSize: 11, width: 26 }}
+                            value=""
+                            onChange={(e) => {
+                              const val = e.target.value as MatchResult;
+                              if (val) handleSetResult(div.id, round.id, m.id, val);
+                            }}
+                          >
+                            <option value="">⋯</option>
+                            <option value="PENDING">Clear Result</option>
+                            <option value="W_FORFEIT_WIN">White Win by Forfeit (+2/0)</option>
+                            <option value="B_FORFEIT_WIN">Black Win by Forfeit (0/+2)</option>
+                            <option value="DOUBLE_FORFEIT">Double Forfeit (0/0)</option>
+                          </select>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+
+          {byeItems.length > 0 && (
+            <div
+              style={{
+                padding: '8px 16px',
+                background: '#f9fafb',
+                borderTop: '1px solid #e5e7eb',
+                fontSize: 12,
+                color: '#4b5563',
+              }}
+            >
+              <strong>BYE — Auto-Advances:</strong>{' '}
+              {byeItems
+                .map(({ div, match: m, pMap }) => {
+                  const p = pMap.get(m.whiteId);
+                  return `${p?.name ?? 'TBD'}${m.whiteSeed ? ` (#${m.whiteSeed})` : ''} [${div.id === 'expert' ? 'Expert' : 'Beginner'}]`;
+                })
+                .join(', ')}
+            </div>
+          )}
+        </div>
+      );
+    };
+
+    return (
+      <div>
+        <div
+          className="panel"
+          style={{
+            marginBottom: 16,
+            padding: '12px 16px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 12,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <strong style={{ fontSize: 15 }}>Elimination — Day {viewDay}</strong>
+            <span className="admin-badge mono">
+              Room 1 (McKinley): {r1Playable.filter((m) => isMatchCompleted(m)).length}/{r1Playable.length}
+            </span>
+            <span className="admin-badge mono">
+              Room 2 (Michelle): {r2Playable.filter((m) => isMatchCompleted(m)).length}/{r2Playable.length}
+            </span>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {bothDivisionsFinished ? (
+              <span className="admin-badge" style={{ background: '#dcfce7', color: '#166534', fontWeight: 700 }}>
+                Tournament Complete 🏆
+              </span>
+            ) : (
+              viewDay === activeElimDay && (
+                <button
+                  className="btn btn-sm btn-primary"
+                  disabled={!canProceedToNextDay}
+                  title={
+                    canProceedToNextDay
+                      ? `Advance both rooms to Day ${activeElimDay + 1} (12:30)`
+                      : 'Finish all Day ' + activeElimDay + ' matches in both Room 1 & Room 2 first'
+                  }
+                  onClick={() => handleProceedToNextElimDay(activeElimDay + 1)}
+                >
+                  Proceed to Day {activeElimDay + 1} →
+                </button>
+              )
+            )}
+          </div>
+        </div>
+
+        {renderTimeSlotPanel('12:30')}
+        {renderTimeSlotPanel('12:40')}
       </div>
     );
   };
@@ -1524,7 +1990,7 @@ export function AdminConsole({
             }}
           >
             <option value="AUTO">Auto (Active Round)</option>
-            {[1, 2, 3, 4].map((rNum) => (
+            {[1, 2, 3].map((rNum) => (
               <option key={rNum} value={String(rNum)}>
                 Round {rNum}
               </option>
@@ -1601,7 +2067,9 @@ export function AdminConsole({
                 <span style={{ fontSize: 12, color: '#4b5563' }}>
                   {isLateCheckIn
                     ? 'Late Check-In is a separate tournament group. Finalizing generates all 4 random draws (2W/2B).'
-                    : 'R1 absentees are permanently removed. Finalizing generates all 4 random draws (2W/2B) & balances Room 1 / Room 2.'}
+                    : prelimsAllDone
+                      ? 'Room 1 (McKinley): Beginner Check-In • Room 2 (Michelle): Expert Check-In'
+                      : 'R1 absentees are permanently removed. Finalizing generates all 4 random draws (2W/2B) & balances Room 1 / Room 2.'}
                 </span>
               </div>
               <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
@@ -1644,6 +2112,10 @@ export function AdminConsole({
 
             {isLateCheckIn ? (
               <div>{renderDivisionCheckIn(state.divisions.lateCheckIn)}</div>
+            ) : prelimsAllDone && selectedRoom === 'Room 1' ? (
+              <div>{renderDivisionCheckIn(state.divisions.beginner)}</div>
+            ) : prelimsAllDone && selectedRoom === 'Room 2' ? (
+              <div>{renderDivisionCheckIn(state.divisions.expert)}</div>
             ) : (
               <div className="admin-grid-2">
                 {renderDivisionCheckIn(state.divisions.expert)}
@@ -1696,6 +2168,26 @@ export function AdminConsole({
                       </button>
                     ))}
                   </div>
+
+                  {(prelimsAllDone || anyKoRounds) && (
+                    <div className="remote-pills">
+                      <button
+                        className={`remote-pill ${viewMode === 'PRELIMS' ? 'active' : ''}`}
+                        onClick={() => setViewMode('PRELIMS')}
+                      >
+                        Prelims (R1–R3)
+                      </button>
+                      {Array.from({ length: state.currentElimDay ?? 1 }, (_, i) => i + 1).map((d) => (
+                        <button
+                          key={d}
+                          className={`remote-pill ${viewMode === d ? 'active' : ''}`}
+                          onClick={() => setViewMode(d)}
+                        >
+                          Day {d}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               ) : (
                 <span style={{ fontSize: 12, color: '#4b5563', fontWeight: 600 }}>
@@ -1720,10 +2212,11 @@ export function AdminConsole({
 
             {isLateCheckIn ? (
               <div>{renderDivisionPairings(state.divisions.lateCheckIn)}</div>
+            ) : viewMode !== 'PRELIMS' ? (
+              renderEliminationDayView(viewMode)
             ) : (
               <div className={divFilter === 'both' ? 'admin-grid-2' : ''}>
                 {(divFilter === 'both' || divFilter === 'expert') &&
-                  !(selectedRoom === 'Room 2' && roomFilter === 'Room 2' && getPrelimRounds(state.divisions.expert).length > 0) &&
                   renderDivisionPairings(state.divisions.expert)}
                 {(divFilter === 'both' || divFilter === 'beginner') &&
                   renderDivisionPairings(state.divisions.beginner)}
@@ -1754,6 +2247,15 @@ export function AdminConsole({
                 >
                   Reset Check-In & Draws (Keep Players)
                 </button>
+                {!isLateCheckIn && (
+                  <button
+                    className="btn btn-sm"
+                    onClick={handleResetEliminationOnly}
+                    title="Clear Elimination check-ins and brackets while keeping Prelim Rounds 1–3"
+                  >
+                    Reset Elimination (Keep Prelims)
+                  </button>
+                )}
                 {!isLateCheckIn && (
                   <>
                     <button
