@@ -31,6 +31,14 @@ function normalizeKey(value: string): string {
   return value.normalize('NFKC').trim().toLowerCase();
 }
 
+function normalizeClass(value: string): string {
+  return value.normalize('NFKC').trim().toLowerCase().replace(/^6-11$/, '6(11)');
+}
+
+function isRyan611(p: { name: string; classRoom: string }): boolean {
+  return normalizeKey(p.name) === 'ryan' && normalizeClass(p.classRoom) === '6(11)';
+}
+
 function normalizeTournamentState(raw: TournamentState): TournamentState {
   const normDiv = (div: TournamentState['divisions']['expert'], defaultRooms: string[], isBeginner = false) => {
     let players = (div.players ?? []).map((p) => ({
@@ -93,6 +101,60 @@ function normalizeTournamentState(raw: TournamentState): TournamentState {
   const lateCheckIn = raw.divisions.lateCheckIn
     ? normDiv(raw.divisions.lateCheckIn, ['Late Check-In'])
     : createDefaultLateCheckInDivision();
+
+  // Transfer Ryan 6(11) from Beginner to Expert (seed 5, 4 pts) idempotently
+  const ryanInBeginner = beginner.players.find(isRyan611);
+  if (ryanInBeginner) {
+    beginner.players = beginner.players.filter((p) => !isRyan611(p));
+    beginner.breakSize = beginner.players.length;
+  }
+  const existingRyanExpert = expert.players.find(isRyan611);
+  if (!existingRyanExpert) {
+    expert.players = [
+      ...expert.players,
+      {
+        id: ryanInBeginner?.id ?? 'beginner-bulk-1796295754171-14',
+        name: 'Ryan',
+        classRoom: '6(11)',
+        division: 'expert',
+        seed: 5,
+        basePoints: 4,
+        pinnedRank: 5,
+        checkedIn: true,
+        checkedInDay2: true,
+        roundCheckIn: { 1: true, 2: true, 3: true },
+        withdrawn: false,
+      },
+    ];
+  } else {
+    expert.players = expert.players.map((p) =>
+      isRyan611(p)
+        ? {
+            ...p,
+            division: 'expert',
+            basePoints: p.basePoints ?? 4,
+            pinnedRank: p.pinnedRank ?? 5,
+          }
+        : p
+    );
+  }
+  expert.breakSize = expert.players.length;
+
+  // If Ryan 6(11) was just migrated from Beginner and any knockout rounds have 0 completed playable matches, strip them so Room 2 Expert Check-In includes him
+  if (ryanInBeginner) {
+    const hasCompletedKoMatch = (div: typeof expert) =>
+      div.rounds.some(
+        (r) =>
+          r.stage !== 'PRELIM' &&
+          r.matches.some((m) => m.blackId !== null && m.result !== 'PENDING')
+      );
+    if (!hasCompletedKoMatch(expert) && !hasCompletedKoMatch(beginner)) {
+      expert.rounds = expert.rounds.filter((r) => r.stage === 'PRELIM');
+      expert.elimCheckInFinalized = false;
+      beginner.rounds = beginner.rounds.filter((r) => r.stage === 'PRELIM');
+      beginner.elimCheckInFinalized = false;
+    }
+  }
 
   const maxElimDay = [...expert.rounds, ...beginner.rounds].reduce(
     (max, r) => (r.stage !== 'PRELIM' && r.elimDay ? Math.max(max, r.elimDay) : max),

@@ -649,7 +649,11 @@ export function AdminConsole({
   };
 
   const renderDivisionPairings = (div: DivisionState) => {
-    const playerMap = new Map(div.players.map((p) => [p.id, p]));
+    const playerMap = new Map(
+      [...state.divisions.expert.players, ...state.divisions.beginner.players, ...div.players].map(
+        (p) => [p.id, p]
+      )
+    );
     const rounds = div.rounds;
     const firstIncompleteIdx = rounds.findIndex((r) => !isRoundCompletedForRoom(r));
     const maxUnlockedIdx = firstIncompleteIdx >= 0 ? firstIncompleteIdx : Math.max(0, rounds.length - 1);

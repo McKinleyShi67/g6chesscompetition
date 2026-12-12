@@ -41,6 +41,8 @@ export interface Player {
   classRoom: string;
   division: DivisionId;
   seed: number;
+  basePoints?: number;
+  pinnedRank?: number;
   checkedIn: boolean;
   checkedInDay2: boolean;
   roundCheckIn?: Record<number, boolean>; // rounds 1..4

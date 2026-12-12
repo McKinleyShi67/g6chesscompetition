@@ -608,10 +608,11 @@ export function computeStandings(division: DivisionState): StandingRow[] {
   }
 
   const accMap = new Map<string, Accumulator>();
+  const ghostPoints = new Map<string, number>();
   for (const p of division.players) {
     accMap.set(p.id, {
       player: p,
-      points: 0,
+      points: p.basePoints ?? 0,
       progressive: 0,
       wins: 0,
       draws: 0,
@@ -644,6 +645,8 @@ export function computeStandings(division: DivisionState): StandingRow[] {
             outcome: 'BYE',
           });
           scoredThisRound.add(wAcc.player.id);
+        } else if (!wAcc && match.result !== 'PENDING') {
+          ghostPoints.set(match.whiteId, (ghostPoints.get(match.whiteId) ?? 0) + 2);
         }
         continue;
       }
@@ -651,6 +654,13 @@ export function computeStandings(division: DivisionState): StandingRow[] {
       if (!isMatchCompleted(match)) continue;
 
       const pts = getMatchPoints(match.result);
+
+      if (!wAcc) {
+        ghostPoints.set(match.whiteId, (ghostPoints.get(match.whiteId) ?? 0) + pts.white);
+      }
+      if (!bAcc) {
+        ghostPoints.set(match.blackId, (ghostPoints.get(match.blackId) ?? 0) + pts.black);
+      }
 
       if (wAcc) {
         wAcc.points += pts.white;
@@ -722,6 +732,7 @@ export function computeStandings(division: DivisionState): StandingRow[] {
     for (const oppId of acc.opponentIds) {
       const opp = accMap.get(oppId);
       if (opp) buchholz += opp.points;
+      else buchholz += ghostPoints.get(oppId) ?? 0;
     }
 
     rows.push({
@@ -766,6 +777,20 @@ export function computeStandings(division: DivisionState): StandingRow[] {
     // 7. Initial Seed
     return a.player.seed - b.player.seed;
   });
+
+  const pinned = rows
+    .filter((r) => typeof r.player.pinnedRank === 'number' && r.player.pinnedRank >= 1)
+    .sort((a, b) => (a.player.pinnedRank ?? 0) - (b.player.pinnedRank ?? 0));
+  if (pinned.length > 0) {
+    const pinnedSet = new Set(pinned.map((r) => r.player.id));
+    const unpinned = rows.filter((r) => !pinnedSet.has(r.player.id));
+    for (const pRow of pinned) {
+      const targetIdx = Math.min(unpinned.length, (pRow.player.pinnedRank ?? 1) - 1);
+      unpinned.splice(targetIdx, 0, pRow);
+    }
+    rows.length = 0;
+    rows.push(...unpinned);
+  }
 
   rows.forEach((r, i) => {
     r.rank = i + 1;

@@ -196,7 +196,11 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
   };
 
   const renderZonePairings = (div: DivisionState, perPage = 8) => {
-    const playerMap = new Map(div.players.map((p) => [p.id, p]));
+    const playerMap = new Map(
+      [...state.divisions.expert.players, ...state.divisions.beginner.players, ...div.players].map(
+        (p) => [p.id, p]
+      )
+    );
     const { activeRound, matches } = getActiveRoundMatches(div);
     const totalPages = Math.max(1, Math.ceil(matches.length / perPage));
     const currentPage = pageIdx % totalPages;

@@ -565,4 +565,69 @@ describe('G6 Chess Tournament Engine', () => {
     }
     expect(computePodium(beginner).complete).toBe(true);
   });
+
+  it('transfers Ryan 6(11) from Beginner to Expert at Seed 5 with 4 basePoints while preserving Beginner opponents Buchholz', () => {
+    const begPlayers = makePlayers(6, 'beginner');
+    const ryan = { ...begPlayers[0], id: 'ryan-611', name: 'Ryan', classRoom: '6(11)' };
+    begPlayers[0] = ryan;
+
+    let beginner: DivisionState = { ...createEmptyDivision('beginner'), players: begPlayers };
+    const r1 = generateNextPrelimRound(beginner)!;
+    beginner = { ...beginner, rounds: [r1] };
+    let ryanOppId = '';
+    for (const m of r1.matches) {
+      if (m.whiteId === ryan.id) {
+        ryanOppId = m.blackId!;
+        beginner = applyMatchResultWithRules(beginner, r1.id, m.id, 'W_WIN');
+      } else if (m.blackId === ryan.id) {
+        ryanOppId = m.whiteId;
+        beginner = applyMatchResultWithRules(beginner, r1.id, m.id, 'B_WIN');
+      } else {
+        beginner = applyMatchResultWithRules(beginner, r1.id, m.id, 'DRAW');
+      }
+    }
+
+    // Move Ryan 6(11) out of Beginner
+    beginner = {
+      ...beginner,
+      players: beginner.players.filter((p) => p.id !== ryan.id),
+    };
+    const begStandings = computeStandings(beginner);
+    expect(begStandings).toHaveLength(5);
+    expect(begStandings.find((s) => s.player.id === ryanOppId)?.buchholz).toBe(2);
+
+    // Add Ryan 6(11) to 15-player Expert division (16 total) with basePoints=4 and pinnedRank=5
+    let expert: DivisionState = {
+      ...createEmptyDivision('expert'),
+      elimCheckInFinalized: true,
+      players: [
+        ...makePlayers(15, 'expert').map((p, idx) => ({
+          ...p,
+          elimCheckedIn: true,
+          basePoints: idx < 4 ? 6 - (idx > 0 ? 1 : 0) : idx === 4 ? 4 : 2,
+        })),
+        {
+          ...ryan,
+          division: 'expert',
+          seed: 5,
+          basePoints: 4,
+          pinnedRank: 5,
+          elimCheckedIn: true,
+        },
+      ],
+    };
+
+    const expStandings = computeStandings(expert);
+    expect(expStandings).toHaveLength(16);
+    expect(expStandings[4].player.id).toBe(ryan.id);
+    expect(expStandings[4].rank).toBe(5);
+    expect(expStandings[4].points).toBe(4);
+
+    const r16 = generateInitialKnockoutRound(expert)!;
+    expect(r16.name).toBe('Round of 16');
+    const ryanMatch = r16.matches.find((m) => m.whiteId === ryan.id || m.blackId === ryan.id)!;
+    expect(ryanMatch.whiteId).toBe(ryan.id);
+    expect(ryanMatch.whiteSeed).toBe(5);
+    expect(ryanMatch.blackSeed).toBe(12);
+  });
 });
