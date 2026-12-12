@@ -1114,6 +1114,111 @@ export function generateNextPrelimRound(division: DivisionState): Round | null {
   };
 }
 
+function assignEliminationRoomsAndTimes(
+  matches: Match[],
+  divisionId: DivisionId,
+  playerCountOverride?: number
+): Match[] {
+  if (divisionId === 'expert') {
+    return matches.map((m) => ({
+      ...m,
+      roomIndex: 0,
+      roomName: 'Room 1',
+      timeSlot: m.blackId ? '12:30' : undefined,
+      groupLabel: undefined,
+    }));
+  }
+
+  if (divisionId !== 'beginner') {
+    return assignRoomsToMatches(matches, ['Room 1']);
+  }
+
+  const realIndices: number[] = [];
+  matches.forEach((m, idx) => {
+    if (m.blackId) realIndices.push(idx);
+  });
+  const totalReal = realIndices.length;
+  const playerCount = playerCountOverride ?? totalReal * 2;
+
+  const slotForRealIdx = new Map<number, { roomIndex: number; roomName: string; timeSlot: string; groupLabel?: string }>();
+
+  if (playerCount <= 24) {
+    realIndices.forEach((mIdx) => {
+      slotForRealIdx.set(mIdx, {
+        roomIndex: 1,
+        roomName: 'Room 2',
+        timeSlot: '12:30',
+      });
+    });
+  } else if (playerCount <= 48) {
+    const split = Math.ceil(totalReal / 2);
+    realIndices.forEach((mIdx, pos) => {
+      if (pos < split) {
+        slotForRealIdx.set(mIdx, {
+          roomIndex: 1,
+          roomName: 'Room 2',
+          timeSlot: '12:30',
+          groupLabel: 'Group 1',
+        });
+      } else {
+        slotForRealIdx.set(mIdx, {
+          roomIndex: 1,
+          roomName: 'Room 2',
+          timeSlot: '12:40',
+          groupLabel: 'Group 2',
+        });
+      }
+    });
+  } else {
+    const g1End = Math.ceil(totalReal / 3);
+    const g2End = Math.ceil((totalReal * 2) / 3);
+    realIndices.forEach((mIdx, pos) => {
+      if (pos < g1End) {
+        slotForRealIdx.set(mIdx, {
+          roomIndex: 1,
+          roomName: 'Room 2',
+          timeSlot: '12:30',
+          groupLabel: 'Group 1',
+        });
+      } else if (pos < g2End) {
+        slotForRealIdx.set(mIdx, {
+          roomIndex: 1,
+          roomName: 'Room 2',
+          timeSlot: '12:40',
+          groupLabel: 'Group 2',
+        });
+      } else {
+        slotForRealIdx.set(mIdx, {
+          roomIndex: 0,
+          roomName: 'Room 1',
+          timeSlot: '12:40',
+          groupLabel: 'Group 3',
+        });
+      }
+    });
+  }
+
+  return matches.map((m, idx) => {
+    const slot = slotForRealIdx.get(idx);
+    if (!slot) {
+      return {
+        ...m,
+        roomIndex: 1,
+        roomName: 'Room 2',
+        timeSlot: undefined,
+        groupLabel: undefined,
+      };
+    }
+    return {
+      ...m,
+      roomIndex: slot.roomIndex,
+      roomName: slot.roomName,
+      timeSlot: slot.timeSlot,
+      groupLabel: slot.groupLabel,
+    };
+  });
+}
+
 function buildSeedBracketOrder(size: number): number[] {
   let order = [1, 2];
   while (order.length < size) {
@@ -1204,7 +1309,7 @@ export function generateInitialKnockoutRound(division: DivisionState): Round | n
     number: roundNum,
     name,
     stage,
-    matches: assignRoomsToMatches(matches, ['Room 1']),
+    matches: assignEliminationRoomsAndTimes(matches, division.id, standings.length),
     createdAt: Date.now(),
   };
 }
@@ -1291,7 +1396,7 @@ export function generateNextKnockoutRound(division: DivisionState): Round | null
     number: roundNum,
     name,
     stage,
-    matches: assignRoomsToMatches(matches, ['Room 1']),
+    matches: assignEliminationRoomsAndTimes(matches, division.id),
     createdAt: Date.now(),
   };
 }
@@ -1350,7 +1455,7 @@ export function generateFinalRound(division: DivisionState): Round | null {
     number: roundNum,
     name: 'Championship & 3rd Place',
     stage: 'FINAL',
-    matches: assignRoomsToMatches(matches, ['Room 1']),
+    matches: assignEliminationRoomsAndTimes(matches, division.id),
     createdAt: Date.now(),
   };
 }

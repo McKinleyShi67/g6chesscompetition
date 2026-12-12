@@ -753,7 +753,11 @@ export function AdminConsole({
                       {m.boardLabel}
                       <div style={{ fontSize: 10, color: '#6b7280', fontWeight: 500 }}>
                         {m.roomName || div.rooms?.[m.roomIndex ?? 0] || `Room ${(m.roomIndex ?? 0) + 1}`}
+                        {m.timeSlot ? ` • ${m.timeSlot}` : ''}
                       </div>
+                      {m.groupLabel && (
+                        <div style={{ fontSize: 10, color: '#0369a1', fontWeight: 600 }}>{m.groupLabel}</div>
+                      )}
                       {m.knockoutSlot && (
                         <div style={{ fontSize: 10, color: '#4f46e5' }}>{m.knockoutSlot}</div>
                       )}

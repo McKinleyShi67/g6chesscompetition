@@ -232,6 +232,8 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
                     <div>{m.boardLabel}</div>
                     <div style={{ fontSize: 9, color: '#94a3b8', fontWeight: 500, marginTop: 1 }}>
                       {m.roomName || div.rooms?.[m.roomIndex ?? 0] || `Rm ${(m.roomIndex ?? 0) + 1}`}
+                      {m.timeSlot ? ` • ${m.timeSlot}` : ''}
+                      {m.groupLabel ? ` • ${m.groupLabel}` : ''}
                     </div>
                   </div>
 

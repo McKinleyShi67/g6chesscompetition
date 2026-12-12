@@ -56,6 +56,8 @@ export interface Match {
   boardLabel: string; // e.g. A1, B2
   roomIndex: number;
   roomName: string;
+  timeSlot?: string;
+  groupLabel?: string;
   whiteId: string;
   blackId: string | null; // null when BYE
   result: MatchResult;
