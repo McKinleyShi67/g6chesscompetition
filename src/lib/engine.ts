@@ -1135,7 +1135,12 @@ function getKnockoutRoundMeta(bracketSize: number): { name: string; stage: Round
 }
 
 export function generateInitialKnockoutRound(division: DivisionState): Round | null {
-  const standings = computeStandings(division);
+  const allStandings = computeStandings(division);
+  const hasElimCheckIn =
+    division.elimCheckInFinalized || division.players.some((p) => p.elimCheckedIn !== undefined);
+  const standings = hasElimCheckIn
+    ? allStandings.filter((r) => r.player.elimCheckedIn === true)
+    : allStandings;
   if (standings.length < 2) return null;
 
   let bracketSize = 2;

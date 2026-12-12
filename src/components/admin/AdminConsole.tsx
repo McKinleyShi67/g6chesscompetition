@@ -30,6 +30,7 @@ import {
   computeStandings,
   finalizeBothRound1CheckIn,
   finalizeRoundCheckIn,
+  generateInitialKnockoutRound,
   generateNextKnockoutRound,
   generateNextPrelimRound,
   getKnockoutRounds,
@@ -197,6 +198,40 @@ export function AdminConsole({
     });
   };
 
+  const handleToggleElimCheckIn = (divId: DivisionId, playerId: string) => {
+    updateDivision(divId, (div) => ({
+      ...div,
+      players: div.players.map((p) =>
+        p.id === playerId ? { ...p, elimCheckedIn: !(p.elimCheckedIn === true) } : p
+      ),
+    }));
+  };
+
+  const handleSetAllElimCheckIn = (divId: DivisionId, checkedIn: boolean) => {
+    updateDivision(divId, (div) => ({
+      ...div,
+      players: div.players.map((p) => ({ ...p, elimCheckedIn: checkedIn })),
+    }));
+  };
+
+  const handleFinalizeElimCheckInAndDraw = (divId: DivisionId) => {
+    updateDivision(divId, (div) => {
+      const updatedDiv: DivisionState = {
+        ...div,
+        elimCheckInFinalized: true,
+        players: div.players.map((p) => ({ ...p, elimCheckedIn: p.elimCheckedIn === true })),
+      };
+      const koRound = generateInitialKnockoutRound(updatedDiv);
+      if (!koRound) return updatedDiv;
+      return {
+        ...updatedDiv,
+        rounds: [...updatedDiv.rounds, koRound],
+      };
+    });
+    setSelectedRoundIdx((prev) => ({ ...prev, [divId]: null }));
+    setTab('pairings');
+  };
+
   const handleGenerateNext = (divId: DivisionId) => {
     updateDivision(divId, (div) => {
       const prelims = getPrelimRounds(div);
@@ -322,9 +357,12 @@ export function AdminConsole({
   const handleDeleteLatestRound = (divId: DivisionId) => {
     updateDivision(divId, (div) => {
       if (div.rounds.length === 0) return div;
+      const nextRounds = div.rounds.slice(0, -1);
+      const stillHasKo = nextRounds.some((r) => r.stage !== 'PRELIM');
       return {
         ...div,
-        rounds: div.rounds.slice(0, -1),
+        elimCheckInFinalized: stillHasKo ? div.elimCheckInFinalized : false,
+        rounds: nextRounds,
       };
     });
     setSelectedRoundIdx((prev) => ({ ...prev, [divId]: null }));
@@ -425,6 +463,7 @@ export function AdminConsole({
       checkInDay2Finalized: false,
       finalizedCheckInRounds: [],
       finalizedRoomCheckIns: {},
+      elimCheckInFinalized: false,
       breakSize: 0,
       tiebreakOverrides: [],
       rounds: [],
@@ -433,6 +472,7 @@ export function AdminConsole({
         checkedIn: false,
         checkedInDay2: false,
         roundCheckIn: { 1: false, 2: false, 3: false, 4: false },
+        elimCheckedIn: undefined,
         assignedRoom: undefined,
         withdrawn: false,
         withdrawReason: undefined,
@@ -523,7 +563,10 @@ export function AdminConsole({
       if (prelims.length < div.swissRoundCount && koRounds.length === 0) {
         nextButtonLabel = `Generate Round ${prelims.length + 1}`;
       } else if (koRounds.length === 0) {
-        nextButtonLabel = `Generate Elimination Bracket (${div.players.length} Players)`;
+        const checkedElimCount = div.players.filter((p) => p.elimCheckedIn === true).length;
+        nextButtonLabel = div.elimCheckInFinalized
+          ? `Generate Elimination Bracket (${checkedElimCount} Players)`
+          : 'Elimination Check-In →';
       } else if (!hasFinal) {
         const latestKo = koRounds[koRounds.length - 1];
         nextButtonLabel =
@@ -596,7 +639,13 @@ export function AdminConsole({
                     ? 'Finish all prelim rounds before generating bracket'
                     : nextButtonLabel
                 }
-                onClick={() => handleGenerateNext(div.id)}
+                onClick={() => {
+                  if (prelims.length >= div.swissRoundCount && koRounds.length === 0 && !div.elimCheckInFinalized) {
+                    setTab('checkin');
+                  } else {
+                    handleGenerateNext(div.id);
+                  }
+                }}
               >
                 {nextButtonLabel}
               </button>
@@ -942,7 +991,150 @@ export function AdminConsole({
 
   const renderDivisionCheckIn = (div: DivisionState) => {
     const finalizedRounds = div.finalizedCheckInRounds ?? [];
-    const r1Done = getPrelimRounds(div).length > 0 || finalizedRounds.includes(1);
+    const prelims = getPrelimRounds(div);
+    const koRounds = getKnockoutRounds(div);
+    const r1Done = prelims.length > 0 || finalizedRounds.includes(1);
+    const isElimCheckIn = r1Done && prelims.length >= div.swissRoundCount;
+    const prelimsCompleted = prelims.every(isRoundCompleted);
+    const q = checkInSearch.trim().toLowerCase();
+
+    if (isElimCheckIn) {
+      const standings = computeStandings(div);
+      const elimCheckedCount = standings.filter((r) => r.player.elimCheckedIn === true).length;
+      const totalCount = standings.length;
+      const elimLocked = Boolean(div.elimCheckInFinalized && koRounds.length > 0);
+
+      const filteredRows = standings.filter((r) => {
+        if (!q) return true;
+        return (
+          r.player.name.toLowerCase().includes(q) ||
+          r.player.classRoom.toLowerCase().includes(q) ||
+          `#${r.rank}`.includes(q)
+        );
+      });
+
+      return (
+        <div className="panel" key={div.id}>
+          <div className="panel-header">
+            <div className="panel-title">
+              <span className={`zone-dot ${div.id}`} />
+              <span>{div.name} — Elimination Check-In</span>
+              <span className="admin-badge mono">
+                {elimCheckedCount}/{totalCount} checked in
+              </span>
+            </div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <button
+                className="btn btn-sm"
+                disabled={elimLocked || totalCount === 0}
+                onClick={() => handleSetAllElimCheckIn(div.id, true)}
+              >
+                Check In All
+              </button>
+              <button
+                className="btn btn-sm"
+                disabled={elimLocked || totalCount === 0}
+                onClick={() => handleSetAllElimCheckIn(div.id, false)}
+              >
+                Clear All
+              </button>
+              <button
+                className="btn btn-sm btn-primary"
+                disabled={elimLocked || !prelimsCompleted || elimCheckedCount < 2}
+                title={
+                  !prelimsCompleted
+                    ? 'Finish all prelim rounds first'
+                    : elimLocked
+                      ? 'Elimination bracket already generated'
+                      : 'Generate elimination bracket from checked-in players'
+                }
+                onClick={() => handleFinalizeElimCheckInAndDraw(div.id)}
+              >
+                {elimLocked
+                  ? 'Elimination Bracket Generated'
+                  : `Finalize Check-In & Generate Bracket (${elimCheckedCount})`}
+              </button>
+            </div>
+          </div>
+
+          <div
+            style={{
+              padding: '10px 16px',
+              background: '#f8fafc',
+              borderBottom: '1px solid #e5e7eb',
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              fontSize: 12,
+              color: '#4b5563',
+            }}
+          >
+            <div>
+              <strong>Elimination Seeding:</strong>{' '}
+              <span>
+                All checked-in players advance into a single-elimination bracket based on standings (Best vs Worst, 2nd Best vs 2nd Worst, etc.).
+              </span>
+            </div>
+            {!prelimsCompleted && (
+              <span style={{ color: '#b91c1c', fontWeight: 600 }}>
+                Finish all prelim rounds before generating the bracket.
+              </span>
+            )}
+          </div>
+
+          <div style={{ maxHeight: 420, overflowY: 'auto' }}>
+            <table className="match-table">
+              <thead>
+                <tr>
+                  <th style={{ width: 52 }}>Rank</th>
+                  <th>Contestant</th>
+                  <th style={{ width: 70 }}>Class</th>
+                  <th style={{ width: 56 }}>Pts</th>
+                  <th style={{ width: 170, textAlign: 'right' }}>Elimination Check-In</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredRows.map((row) => {
+                  const isIn = row.player.elimCheckedIn === true;
+                  return (
+                    <tr
+                      key={row.player.id}
+                      style={{
+                        background: isIn ? '#f0fdf4' : undefined,
+                      }}
+                    >
+                      <td className="mono" style={{ fontWeight: 700 }}>
+                        #{row.rank}
+                      </td>
+                      <td className="player-cell-name">{row.player.name}</td>
+                      <td className="mono">{row.player.classRoom}</td>
+                      <td className="mono">{row.points}</td>
+                      <td style={{ textAlign: 'right' }}>
+                        <button
+                          className={`btn btn-sm ${isIn ? 'btn-primary' : ''}`}
+                          disabled={elimLocked}
+                          onClick={() => handleToggleElimCheckIn(div.id, row.player.id)}
+                          style={
+                            isIn
+                              ? { background: '#15803d', borderColor: '#15803d', color: '#ffffff' }
+                              : undefined
+                          }
+                        >
+                          {isIn ? '✓ Present' : 'Check In'}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      );
+    }
+
     const roster = div.players;
 
     const checkedInCount = roster.filter((p) => (p.roundCheckIn?.[1] ?? p.checkedIn) !== false).length;
@@ -954,7 +1146,6 @@ export function AdminConsole({
 
     const locked = r1Done;
 
-    const q = checkInSearch.trim().toLowerCase();
     const filteredPlayers = roster.filter((p) => {
       if (!q) return true;
       const room = (p.assignedRoom ?? '').toLowerCase();

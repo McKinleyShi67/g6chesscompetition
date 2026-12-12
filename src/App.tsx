@@ -64,7 +64,11 @@ function normalizeTournamentState(raw: TournamentState): TournamentState {
       });
     }
 
-    const rounds = (div.rounds ?? []).filter((r) => !(r.stage === 'PRELIM' && r.number > 3));
+    const elimCheckInFinalized = div.elimCheckInFinalized ?? false;
+    let rounds = (div.rounds ?? []).filter((r) => !(r.stage === 'PRELIM' && r.number > 3));
+    if (!elimCheckInFinalized) {
+      rounds = rounds.filter((r) => r.stage === 'PRELIM');
+    }
 
     return {
       ...div,
@@ -73,6 +77,7 @@ function normalizeTournamentState(raw: TournamentState): TournamentState {
       checkInFinalized: div.checkInFinalized ?? false,
       checkInDay2Finalized: div.checkInDay2Finalized ?? false,
       finalizedCheckInRounds: div.finalizedCheckInRounds ?? [],
+      elimCheckInFinalized,
       breakSize: players.length,
       players,
       rounds,
