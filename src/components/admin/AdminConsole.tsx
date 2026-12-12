@@ -148,6 +148,35 @@ export function AdminConsole({
     return map;
   }, [expertStandings, beginnerStandings, lateCheckInStandings]);
 
+  const seedMap = useMemo(() => {
+    const map = new Map<string, number>();
+    expertStandings.forEach((s) => map.set(s.player.id, s.rank));
+    beginnerStandings.forEach((s) => map.set(s.player.id, s.rank));
+    lateCheckInStandings.forEach((s) => map.set(s.player.id, s.rank));
+    return map;
+  }, [expertStandings, beginnerStandings, lateCheckInStandings]);
+
+  const renderSeedBadge = (seed: number | undefined) =>
+    seed ? (
+      <span
+        className="mono"
+        style={{
+          display: 'inline-block',
+          fontSize: 11,
+          fontWeight: 700,
+          color: '#4338ca',
+          background: '#eef2ff',
+          border: '1px solid #c7d2fe',
+          padding: '0px 5px',
+          borderRadius: 4,
+          marginRight: 6,
+          verticalAlign: 'middle',
+        }}
+      >
+        #{seed}
+      </span>
+    ) : null;
+
   const openProjector = () => {
     const url =
       selectedRoom === 'All Rooms'
@@ -708,8 +737,17 @@ export function AdminConsole({
       if (!q) return true;
       const wName = playerMap.get(m.whiteId)?.name.toLowerCase() ?? '';
       const bName = m.blackId ? playerMap.get(m.blackId)?.name.toLowerCase() ?? '' : 'bye';
+      const wSeed = m.whiteSeed ?? seedMap.get(m.whiteId) ?? playerMap.get(m.whiteId)?.seed;
+      const bSeed = m.blackId ? m.blackSeed ?? seedMap.get(m.blackId) ?? playerMap.get(m.blackId)?.seed : undefined;
       const rName = (m.roomName ?? '').toLowerCase();
-      return m.boardLabel.toLowerCase().includes(q) || wName.includes(q) || bName.includes(q) || rName.includes(q);
+      return (
+        m.boardLabel.toLowerCase().includes(q) ||
+        wName.includes(q) ||
+        bName.includes(q) ||
+        rName.includes(q) ||
+        (wSeed ? `#${wSeed}`.includes(q) : false) ||
+        (bSeed ? `#${bSeed}`.includes(q) : false)
+      );
     });
 
     const completedCount = filteredMatches.filter(isMatchCompleted).length;
@@ -877,8 +915,8 @@ export function AdminConsole({
                     </td>
                     <td>
                       <div className="player-cell-name">
+                        {renderSeedBadge(m.whiteSeed ?? (white ? seedMap.get(white.id) ?? white.seed : undefined))}
                         {white?.name ?? 'TBD'}
-                        {m.whiteSeed ? ` (#${m.whiteSeed})` : ''}
                       </div>
                       <div className="player-cell-meta">
                         {white?.classRoom} • {wPts} pts
@@ -959,8 +997,8 @@ export function AdminConsole({
                       {black ? (
                         <>
                           <div className="player-cell-name">
+                            {renderSeedBadge(m.blackSeed ?? seedMap.get(black.id) ?? black.seed)}
                             {black.name}
-                            {m.blackSeed ? ` (#${m.blackSeed})` : ''}
                           </div>
                           <div className="player-cell-meta">
                             {black.classRoom} • {bPts} pts
@@ -1077,13 +1115,17 @@ export function AdminConsole({
           if (q) {
             const wName = pMap.get(m.whiteId)?.name.toLowerCase() ?? '';
             const bName = m.blackId ? pMap.get(m.blackId)?.name.toLowerCase() ?? '' : 'bye';
+            const wSeed = m.whiteSeed ?? seedMap.get(m.whiteId) ?? pMap.get(m.whiteId)?.seed;
+            const bSeed = m.blackId ? m.blackSeed ?? seedMap.get(m.blackId) ?? pMap.get(m.blackId)?.seed : undefined;
             const gName = (m.groupLabel ?? '').toLowerCase();
             if (
               !m.boardLabel.toLowerCase().includes(q) &&
               !wName.includes(q) &&
               !bName.includes(q) &&
               !gName.includes(q) &&
-              !div.name.toLowerCase().includes(q)
+              !div.name.toLowerCase().includes(q) &&
+              !(wSeed && `#${wSeed}`.includes(q)) &&
+              !(bSeed && `#${bSeed}`.includes(q))
             ) {
               continue;
             }
@@ -1206,8 +1248,8 @@ export function AdminConsole({
                       </td>
                       <td>
                         <div className="player-cell-name">
+                          {renderSeedBadge(m.whiteSeed ?? (white ? seedMap.get(white.id) ?? white.seed : undefined))}
                           {white?.name ?? 'TBD'}
-                          {m.whiteSeed ? ` (#${m.whiteSeed})` : ''}
                         </div>
                         <div className="player-cell-meta">
                           {white?.classRoom} • {wPts} pts
@@ -1250,8 +1292,8 @@ export function AdminConsole({
                       </td>
                       <td>
                         <div className="player-cell-name">
+                          {renderSeedBadge(m.blackSeed ?? (black ? seedMap.get(black.id) ?? black.seed : undefined))}
                           {black?.name ?? 'TBD'}
-                          {m.blackSeed ? ` (#${m.blackSeed})` : ''}
                         </div>
                         <div className="player-cell-meta">
                           {black?.classRoom} • {bPts} pts
@@ -1312,7 +1354,8 @@ export function AdminConsole({
               {byeItems
                 .map(({ div, match: m, pMap }) => {
                   const p = pMap.get(m.whiteId);
-                  return `${p?.name ?? 'TBD'}${m.whiteSeed ? ` (#${m.whiteSeed})` : ''} [${div.id === 'expert' ? 'Expert' : 'Beginner'}]`;
+                  const s = m.whiteSeed ?? (p ? seedMap.get(p.id) ?? p.seed : undefined);
+                  return `#${s ?? '?'} ${p?.name ?? 'TBD'} [${div.id === 'expert' ? 'Expert' : 'Beginner'}]`;
                 })
                 .join(', ')}
             </div>
@@ -1399,7 +1442,7 @@ export function AdminConsole({
         <table className="match-table">
           <thead>
             <tr>
-              <th style={{ width: 44 }}>#</th>
+              <th style={{ width: 52 }}>Seed</th>
               <th>Player</th>
               <th className="mono" style={{ textAlign: 'right' }}>
                 Pts
@@ -1429,6 +1472,7 @@ export function AdminConsole({
                 </td>
                 <td>
                   <div className="player-cell-name">
+                    {renderSeedBadge(row.rank)}
                     {row.player.name}{' '}
                     {row.rank <= breakSize && !row.player.withdrawn && (
                       <span className="admin-badge" style={{ background: '#fef3c7', color: '#92400e' }}>
@@ -1562,7 +1606,7 @@ export function AdminConsole({
             <table className="match-table">
               <thead>
                 <tr>
-                  <th style={{ width: 52 }}>Rank</th>
+                  <th style={{ width: 52 }}>Seed</th>
                   <th>Contestant</th>
                   <th style={{ width: 70 }}>Class</th>
                   <th style={{ width: 56 }}>Pts</th>
@@ -1582,7 +1626,10 @@ export function AdminConsole({
                       <td className="mono" style={{ fontWeight: 700 }}>
                         #{row.rank}
                       </td>
-                      <td className="player-cell-name">{row.player.name}</td>
+                      <td className="player-cell-name">
+                        {renderSeedBadge(row.rank)}
+                        {row.player.name}
+                      </td>
                       <td className="mono">{row.player.classRoom}</td>
                       <td className="mono">{row.points}</td>
                       <td style={{ textAlign: 'right' }}>
@@ -1720,7 +1767,10 @@ export function AdminConsole({
                       }}
                     >
                       <td className="mono">{idx + 1}</td>
-                      <td className="player-cell-name">{p.name}</td>
+                      <td className="player-cell-name">
+                        {renderSeedBadge(seedMap.get(p.id) ?? p.seed)}
+                        {p.name}
+                      </td>
                       <td className="mono">{p.classRoom}</td>
                       <td style={{ textAlign: 'right' }}>
                         <button
@@ -1859,6 +1909,7 @@ export function AdminConsole({
                 <tr key={p.id} style={{ opacity: p.withdrawn ? 0.55 : 1 }}>
                   <td className="mono">{idx + 1}</td>
                   <td className="player-cell-name">
+                    {renderSeedBadge(seedMap.get(p.id) ?? p.seed)}
                     {p.name}
                     {p.withdrawReason && (
                       <span style={{ fontSize: 11, color: '#b91c1c', marginLeft: 6 }}>

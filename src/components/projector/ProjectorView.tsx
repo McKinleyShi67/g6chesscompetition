@@ -70,6 +70,35 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
+  const seedMap = useMemo(() => {
+    const map = new Map<string, number>();
+    computeStandings(state.divisions.expert).forEach((s) => map.set(s.player.id, s.rank));
+    computeStandings(state.divisions.beginner).forEach((s) => map.set(s.player.id, s.rank));
+    computeStandings(state.divisions.lateCheckIn).forEach((s) => map.set(s.player.id, s.rank));
+    return map;
+  }, [state.divisions]);
+
+  const renderProjSeed = (seed: number | undefined) =>
+    seed ? (
+      <span
+        className="mono"
+        style={{
+          display: 'inline-block',
+          fontSize: 11,
+          fontWeight: 700,
+          color: '#fde047',
+          background: 'rgba(253, 224, 71, 0.14)',
+          border: '1px solid rgba(253, 224, 71, 0.35)',
+          padding: '0px 5px',
+          borderRadius: 4,
+          marginRight: 6,
+          verticalAlign: 'middle',
+        }}
+      >
+        #{seed}
+      </span>
+    ) : null;
+
   // Refresh clock for recent-result shimmer expiration
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
@@ -251,7 +280,10 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
                   <div className="proj-player-side">
                     <span className="piece-square white" />
                     <div style={{ minWidth: 0 }}>
-                      <div className="proj-player-name">{white?.name ?? 'TBD'}</div>
+                      <div className="proj-player-name">
+                        {renderProjSeed(m.whiteSeed ?? (white ? seedMap.get(white.id) ?? white.seed : undefined))}
+                        {white?.name ?? 'TBD'}
+                      </div>
                       <div className="proj-player-class">{white?.classRoom}</div>
                     </div>
                   </div>
@@ -264,7 +296,10 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
                     {black ? (
                       <>
                         <div style={{ minWidth: 0 }}>
-                          <div className="proj-player-name">{black.name}</div>
+                          <div className="proj-player-name">
+                            {renderProjSeed(m.blackSeed ?? seedMap.get(black.id) ?? black.seed)}
+                            {black.name}
+                          </div>
                           <div className="proj-player-class">{black.classRoom}</div>
                         </div>
                         <span className="piece-square black" />
@@ -303,7 +338,7 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
           <table className="proj-standings-table">
             <thead>
               <tr>
-                <th style={{ width: 42 }}>#</th>
+                <th style={{ width: 52 }}>Seed</th>
                 <th>Player</th>
                 <th className="mono" style={{ textAlign: 'right' }}>
                   Pts
@@ -326,6 +361,7 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
                       {r.rank}
                     </td>
                     <td>
+                      {renderProjSeed(r.rank)}
                       <span style={{ fontWeight: 700, color: '#f8fafc' }}>{r.player.name}</span>{' '}
                       <span style={{ fontSize: 11, color: '#94a3b8' }}>{r.player.classRoom}</span>
                     </td>
@@ -362,6 +398,8 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
     const white = match ? playerMap.get(match.whiteId) : undefined;
     const black = match?.blackId ? playerMap.get(match.blackId) : undefined;
     const { winnerId } = match ? resolveMatchWinnerLoser(match) : { winnerId: null };
+    const wSeed = match?.whiteSeed ?? (white ? seedMap.get(white.id) ?? white.seed : undefined);
+    const bSeed = match?.blackSeed ?? (black ? seedMap.get(black.id) ?? black.seed : undefined);
 
     return (
       <div className={`bracket-card ${isFinalCard ? 'final' : ''}`}>
@@ -372,21 +410,25 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
         <div className={`bracket-player-row ${winnerId && white && winnerId === white.id ? 'winner' : ''}`}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <span className="piece-square white" />
-            <span style={{ fontWeight: 700 }}>{white?.name ?? 'Awaiting Qualifier'}</span>
+            <span style={{ fontWeight: 700 }}>
+              {white ? renderProjSeed(wSeed) : null}
+              {white?.name ?? 'Awaiting Qualifier'}
+            </span>
           </div>
           <span className="mono" style={{ fontSize: 11, color: '#94a3b8' }}>
-            {match?.whiteSeed ? `#${match.whiteSeed}` : ''}
+            {white?.classRoom ?? ''}
           </span>
         </div>
         <div className={`bracket-player-row ${winnerId && black && winnerId === black.id ? 'winner' : ''}`}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <span className="piece-square black" />
             <span style={{ fontWeight: 700 }}>
+              {black ? renderProjSeed(bSeed) : null}
               {black?.name ?? (match && !match.blackId ? 'BYE' : 'Awaiting Qualifier')}
             </span>
           </div>
           <span className="mono" style={{ fontSize: 11, color: '#94a3b8' }}>
-            {match?.blackSeed ? `#${match.blackSeed}` : ''}
+            {black?.classRoom ?? ''}
           </span>
         </div>
       </div>
@@ -448,7 +490,10 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
             <div className="podium-rank-num" style={{ color: '#e2e8f0' }}>
               2ND
             </div>
-            <div className="podium-winner-name">{podium.second?.name ?? 'TBD'}</div>
+            <div className="podium-winner-name">
+              {podium.second ? renderProjSeed(seedMap.get(podium.second.id) ?? podium.second.seed) : null}
+              {podium.second?.name ?? 'TBD'}
+            </div>
             <div className="proj-player-class">{podium.second?.classRoom ?? ''}</div>
           </div>
           <div className="podium-pillar first">
@@ -456,6 +501,7 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
               1ST
             </div>
             <div className="podium-winner-name" style={{ fontSize: 22 }}>
+              {podium.first ? renderProjSeed(seedMap.get(podium.first.id) ?? podium.first.seed) : null}
               {podium.first?.name ?? 'TBD'}
             </div>
             <div className="proj-player-class">{podium.first?.classRoom ?? ''}</div>
@@ -464,7 +510,10 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
             <div className="podium-rank-num" style={{ color: '#f59e0b' }}>
               3RD
             </div>
-            <div className="podium-winner-name">{podium.third?.name ?? 'TBD'}</div>
+            <div className="podium-winner-name">
+              {podium.third ? renderProjSeed(seedMap.get(podium.third.id) ?? podium.third.seed) : null}
+              {podium.third?.name ?? 'TBD'}
+            </div>
             <div className="proj-player-class">{podium.third?.classRoom ?? ''}</div>
           </div>
         </div>

@@ -1351,8 +1351,8 @@ export function generateInitialKnockoutRound(division: DivisionState): Round | n
         roomName: 'Room 1',
         whiteId: standings[0].player.id,
         blackId: standings[1].player.id,
-        whiteSeed: 1,
-        blackSeed: 2,
+        whiteSeed: standings[0].rank,
+        blackSeed: standings[1].rank,
         result: 'PENDING',
         stage: 'FINAL',
         knockoutRoundSize: 2,
@@ -1368,8 +1368,8 @@ export function generateInitialKnockoutRound(division: DivisionState): Round | n
           roomName: 'Room 1',
           whiteId: standings[0].player.id,
           blackId: standings[3].player.id,
-          whiteSeed: 1,
-          blackSeed: 4,
+          whiteSeed: standings[0].rank,
+          blackSeed: standings[3].rank,
           result: 'PENDING',
           stage: 'SEMIFINAL',
           knockoutRoundSize: 4,
@@ -1383,8 +1383,8 @@ export function generateInitialKnockoutRound(division: DivisionState): Round | n
           roomName: 'Room 1',
           whiteId: standings[1].player.id,
           blackId: standings[2].player.id,
-          whiteSeed: 2,
-          blackSeed: 3,
+          whiteSeed: standings[1].rank,
+          blackSeed: standings[2].rank,
           result: 'PENDING',
           stage: 'SEMIFINAL',
           knockoutRoundSize: 4,
@@ -1401,8 +1401,8 @@ export function generateInitialKnockoutRound(division: DivisionState): Round | n
           roomName: 'Room 1',
           whiteId: standings[1].player.id,
           blackId: standings[2].player.id,
-          whiteSeed: 2,
-          blackSeed: 3,
+          whiteSeed: standings[1].rank,
+          blackSeed: standings[2].rank,
           result: 'PENDING',
           stage: 'SEMIFINAL',
           knockoutRoundSize: 4,
@@ -1416,7 +1416,7 @@ export function generateInitialKnockoutRound(division: DivisionState): Round | n
           roomName: 'Room 1',
           whiteId: standings[0].player.id,
           blackId: null,
-          whiteSeed: 1,
+          whiteSeed: standings[0].rank,
           result: 'BYE',
           stage: 'SEMIFINAL',
           knockoutRoundSize: 4,
@@ -1432,8 +1432,8 @@ export function generateInitialKnockoutRound(division: DivisionState): Round | n
       for (let i = 0; i < half; i++) {
         const wEntry = pool[i];
         const bEntry = pool[pool.length - 1 - i];
-        const wSeed = (hasBye ? 2 : 1) + i;
-        const bSeed = C - i;
+        const wSeed = wEntry.rank;
+        const bSeed = bEntry.rank;
         const boardNum = matches.length + 1;
         const slot = `R1-${boardNum}`;
         matches.push({
@@ -1464,7 +1464,7 @@ export function generateInitialKnockoutRound(division: DivisionState): Round | n
           roomName: 'Room 1',
           whiteId: standings[0].player.id,
           blackId: null,
-          whiteSeed: 1,
+          whiteSeed: standings[0].rank,
           result: 'BYE',
           stage: 'KNOCKOUT',
           knockoutRoundSize: C,
@@ -1523,8 +1523,8 @@ export function generateInitialKnockoutRound(division: DivisionState): Round | n
         roomName: division.id === 'expert' ? 'Room 2' : 'Room 1',
         whiteId: playerA.player.id,
         blackId: playerB.player.id,
-        whiteSeed: seedA,
-        blackSeed: seedB,
+        whiteSeed: playerA.rank,
+        blackSeed: playerB.rank,
         result: 'PENDING',
         stage,
         knockoutRoundSize: bracketSize,
@@ -1532,7 +1532,7 @@ export function generateInitialKnockoutRound(division: DivisionState): Round | n
       });
     } else {
       const byeEntry = playerA ?? playerB!;
-      const byeSeed = playerA ? seedA : seedB;
+      const byeSeed = byeEntry.rank;
       matches.push({
         id: `${division.id}-ko-${slot.toLowerCase()}`,
         boardNumber: boardNum,
