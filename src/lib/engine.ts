@@ -38,15 +38,8 @@ export function computeBreakSize(eligibleCount: number): number {
 }
 
 export function getTargetBreakSize(division: DivisionState): number {
-  const pool = division.checkInDay2Finalized
-    ? division.players.filter(isPresentBothDays)
-    : division.players.filter(isPlayerActive);
-  const count = pool.length;
-  if (count < 2) return 0;
-  if (division.breakSize && division.breakSize >= 2 && division.breakSize <= count) {
-    return division.breakSize;
-  }
-  return computeBreakSize(count);
+  const count = division.players.length;
+  return count >= 2 ? count : 0;
 }
 
 export function assignRoomsToMatches(matches: Match[], rooms: string[]): Match[] {
@@ -323,7 +316,8 @@ export function generateFourRoundRandomSchedule(
     });
   }
 
-  return rounds;
+  const targetRounds = Math.max(1, Math.min(4, division.swissRoundCount || 3));
+  return rounds.slice(0, targetRounds);
 }
 
 /**
@@ -1141,17 +1135,17 @@ function getKnockoutRoundMeta(bracketSize: number): { name: string; stage: Round
 }
 
 export function generateInitialKnockoutRound(division: DivisionState): Round | null {
-  const standings = computeStandings(division).filter((r) =>
-    division.checkInDay2Finalized ? isPresentBothDays(r.player) : isPlayerActive(r.player)
-  );
+  const standings = computeStandings(division);
   if (standings.length < 2) return null;
 
-  const breakSize = getTargetBreakSize(division);
-  if (breakSize < 2) return null;
+  let bracketSize = 2;
+  while (bracketSize < standings.length) {
+    bracketSize *= 2;
+  }
 
   const roundNum = division.rounds.length + 1;
-  const { name, stage, slotPrefix } = getKnockoutRoundMeta(breakSize);
-  const seedOrder = buildSeedBracketOrder(breakSize);
+  const { name, stage, slotPrefix } = getKnockoutRoundMeta(bracketSize);
+  const seedOrder = buildSeedBracketOrder(bracketSize);
   const matches: Match[] = [];
 
   for (let i = 0; i < seedOrder.length; i += 2) {
@@ -1159,29 +1153,49 @@ export function generateInitialKnockoutRound(division: DivisionState): Round | n
     const seedB = seedOrder[i + 1];
     const playerA = standings[seedA - 1];
     const playerB = standings[seedB - 1];
-    if (!playerA || !playerB) continue;
+    if (!playerA && !playerB) continue;
 
     const boardNum = matches.length + 1;
-    const slot = breakSize <= 2 ? 'FINAL' : `${slotPrefix}${boardNum}`;
-    matches.push({
-      id: `${division.id}-ko-${slot.toLowerCase()}`,
-      boardNumber: boardNum,
-      boardLabel: `${division.boardPrefix}${boardNum}`,
-      roomIndex: 0,
-      roomName: division.rooms[0],
-      whiteId: playerA.player.id,
-      blackId: playerB.player.id,
-      whiteSeed: seedA,
-      blackSeed: seedB,
-      result: 'PENDING',
-      stage,
-      knockoutRoundSize: breakSize,
-      knockoutSlot: slot,
-    });
+    const slot = bracketSize <= 2 ? 'FINAL' : `${slotPrefix}${boardNum}`;
+    if (playerA && playerB) {
+      matches.push({
+        id: `${division.id}-ko-${slot.toLowerCase()}`,
+        boardNumber: boardNum,
+        boardLabel: `${division.boardPrefix}${boardNum}`,
+        roomIndex: 0,
+        roomName: division.rooms[0],
+        whiteId: playerA.player.id,
+        blackId: playerB.player.id,
+        whiteSeed: seedA,
+        blackSeed: seedB,
+        result: 'PENDING',
+        stage,
+        knockoutRoundSize: bracketSize,
+        knockoutSlot: slot,
+      });
+    } else {
+      const byeEntry = playerA ?? playerB!;
+      const byeSeed = playerA ? seedA : seedB;
+      matches.push({
+        id: `${division.id}-ko-${slot.toLowerCase()}`,
+        boardNumber: boardNum,
+        boardLabel: `${division.boardPrefix}${boardNum}`,
+        roomIndex: 0,
+        roomName: division.rooms[0],
+        whiteId: byeEntry.player.id,
+        blackId: null,
+        whiteSeed: byeSeed,
+        result: 'BYE',
+        stage,
+        knockoutRoundSize: bracketSize,
+        knockoutSlot: slot,
+        lastResultAt: Date.now(),
+      });
+    }
   }
 
   return {
-    id: `${division.id}-ko-${breakSize}`,
+    id: `${division.id}-ko-${bracketSize}`,
     number: roundNum,
     name,
     stage,
@@ -1431,7 +1445,7 @@ export function createEmptyDivision(id: DivisionId): DivisionState {
       boardPrefix: 'A',
       rooms: ['Room 1'],
       format: 'swiss',
-      swissRoundCount: 4,
+      swissRoundCount: 3,
       checkInFinalized: false,
       checkInDay2Finalized: false,
       finalizedCheckInRounds: [],
@@ -1449,7 +1463,7 @@ export function createEmptyDivision(id: DivisionId): DivisionState {
       boardPrefix: 'L',
       rooms: ['Late Check-In'],
       format: 'swiss',
-      swissRoundCount: 4,
+      swissRoundCount: 3,
       checkInFinalized: false,
       checkInDay2Finalized: false,
       finalizedCheckInRounds: [],
@@ -1466,7 +1480,7 @@ export function createEmptyDivision(id: DivisionId): DivisionState {
     boardPrefix: 'B',
     rooms: ['Room 1', 'Room 2'],
     format: 'swiss',
-    swissRoundCount: 4,
+    swissRoundCount: 3,
     checkInFinalized: false,
     checkInDay2Finalized: false,
     finalizedCheckInRounds: [],

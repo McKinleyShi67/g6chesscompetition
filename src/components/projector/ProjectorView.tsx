@@ -283,7 +283,7 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
             {div.name} • Standings
           </div>
           <div className="proj-zone-meta mono">
-            Top {breakSize} Qualify{div.checkInDay2Finalized ? ' (Both Days)' : ''}
+            All {div.players.length} Advance to Knockouts
           </div>
         </div>
         <div style={{ padding: '6px 12px', flex: 1 }}>

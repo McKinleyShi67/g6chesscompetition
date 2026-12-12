@@ -20,27 +20,70 @@ function isProjectorRoute(): boolean {
   return params.get('view') === 'projector' || window.location.hash === '#projector';
 }
 
+const NEW_BEGINNER_PLAYERS: Array<{ name: string; classRoom: string }> = [
+  { name: 'Enzo', classRoom: '6(12)' },
+  { name: 'Vincent Lin', classRoom: '6(12)' },
+  { name: 'Tanzy', classRoom: '6(12)' },
+  { name: 'Austin', classRoom: '6(5)' },
+];
+
+function normalizeKey(value: string): string {
+  return value.normalize('NFKC').trim().toLowerCase();
+}
+
 function normalizeTournamentState(raw: TournamentState): TournamentState {
-  const normDiv = (div: TournamentState['divisions']['expert'], defaultRooms: string[]) => ({
-    ...div,
-    rooms: Array.isArray(div.rooms) && div.rooms.length > 0 ? div.rooms : defaultRooms,
-    checkInFinalized: div.checkInFinalized ?? false,
-    checkInDay2Finalized: div.checkInDay2Finalized ?? false,
-    finalizedCheckInRounds: div.finalizedCheckInRounds ?? [],
-    breakSize: div.breakSize ?? 0,
-    players: (div.players ?? []).map((p) => ({
+  const normDiv = (div: TournamentState['divisions']['expert'], defaultRooms: string[], isBeginner = false) => {
+    let players = (div.players ?? []).map((p) => ({
       ...p,
       checkedIn: p.checkedIn ?? false,
       checkedInDay2: p.checkedInDay2 ?? false,
       roundCheckIn: p.roundCheckIn ?? { 1: p.checkedIn ?? false },
-    })),
-  });
+    }));
+
+    if (isBeginner) {
+      const existingKeys = new Set(
+        players.map((p) => `${normalizeKey(p.classRoom)}::${normalizeKey(p.name)}`)
+      );
+      let maxSeed = players.reduce((max, p) => Math.max(max, p.seed ?? 0), 0);
+      NEW_BEGINNER_PLAYERS.forEach((np, idx) => {
+        const key = `${normalizeKey(np.classRoom)}::${normalizeKey(np.name)}`;
+        if (!existingKeys.has(key)) {
+          maxSeed += 1;
+          players.push({
+            id: `beginner-new-${idx + 1}-${np.name.toLowerCase().replace(/\s+/g, '-')}`,
+            name: np.name,
+            classRoom: np.classRoom,
+            division: 'beginner',
+            seed: maxSeed,
+            checkedIn: true,
+            checkedInDay2: true,
+            roundCheckIn: { 1: true, 2: true, 3: true },
+            withdrawn: false,
+          });
+        }
+      });
+    }
+
+    const rounds = (div.rounds ?? []).filter((r) => !(r.stage === 'PRELIM' && r.number > 3));
+
+    return {
+      ...div,
+      rooms: Array.isArray(div.rooms) && div.rooms.length > 0 ? div.rooms : defaultRooms,
+      swissRoundCount: 3,
+      checkInFinalized: div.checkInFinalized ?? false,
+      checkInDay2Finalized: div.checkInDay2Finalized ?? false,
+      finalizedCheckInRounds: div.finalizedCheckInRounds ?? [],
+      breakSize: players.length,
+      players,
+      rounds,
+    };
+  };
 
   return {
     ...raw,
     divisions: {
       expert: normDiv(raw.divisions.expert, ['Room 1']),
-      beginner: normDiv(raw.divisions.beginner, ['Room 1', 'Room 2']),
+      beginner: normDiv(raw.divisions.beginner, ['Room 1', 'Room 2'], true),
       lateCheckIn: raw.divisions.lateCheckIn
         ? normDiv(raw.divisions.lateCheckIn, ['Late Check-In'])
         : createDefaultLateCheckInDivision(),

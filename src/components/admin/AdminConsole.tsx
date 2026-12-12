@@ -517,16 +517,13 @@ export function AdminConsole({
     const koRounds = getKnockoutRounds(div);
     const hasFinal = rounds.some((r) => r.stage === 'FINAL');
     const allRoundsDone = rounds.length === 0 || rounds.every(isRoundCompleted);
-    const breakSize = getTargetBreakSize(div);
 
     let nextButtonLabel = 'Pair Round 1';
     if (rounds.length > 0) {
       if (prelims.length < div.swissRoundCount && koRounds.length === 0) {
         nextButtonLabel = `Generate Round ${prelims.length + 1}`;
       } else if (koRounds.length === 0) {
-        const stageLabel =
-          breakSize <= 2 ? 'Final' : breakSize === 4 ? 'Semifinals' : breakSize === 8 ? 'Quarterfinals' : `Top ${breakSize}`;
-        nextButtonLabel = `Advance Top ${breakSize} to ${stageLabel}`;
+        nextButtonLabel = `Generate Elimination Bracket (${div.players.length} Players)`;
       } else if (!hasFinal) {
         const latestKo = koRounds[koRounds.length - 1];
         nextButtonLabel =
@@ -589,11 +586,14 @@ export function AdminConsole({
               <button
                 className="btn btn-sm btn-primary"
                 disabled={
-                  div.players.filter(isPlayerActive).length < 2 || (rounds.length > 0 && !allRoundsDone)
+                  (prelims.length >= div.swissRoundCount && koRounds.length === 0
+                    ? div.players.length < 2
+                    : div.players.filter(isPlayerActive).length < 2) ||
+                  (rounds.length > 0 && !allRoundsDone)
                 }
                 title={
                   rounds.length > 0 && !allRoundsDone
-                    ? 'Both rooms must finish all 4 rounds before advancing'
+                    ? 'Finish all prelim rounds before generating bracket'
                     : nextButtonLabel
                 }
                 onClick={() => handleGenerateNext(div.id)}
