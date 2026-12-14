@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ExternalLink, Lock } from 'lucide-react';
 import type { RoomSelection, TournamentState } from './types/tournament';
-import { createDefaultLateCheckInDivision } from './lib/engine';
+import { computeStandings, createDefaultLateCheckInDivision } from './lib/engine';
 import { createDemoPrelimTournament } from './lib/demoData';
 import {
   CLIENT_ID,
@@ -32,11 +32,20 @@ function normalizeKey(value: string): string {
 }
 
 function normalizeClass(value: string): string {
-  return value.normalize('NFKC').trim().toLowerCase().replace(/^6-11$/, '6(11)');
+  return value
+    .normalize('NFKC')
+    .trim()
+    .toLowerCase()
+    .replace(/^6-11$/, '6(11)')
+    .replace(/^6-2$/, '6(2)');
 }
 
 function isRyan611(p: { name: string; classRoom: string }): boolean {
   return normalizeKey(p.name) === 'ryan' && normalizeClass(p.classRoom) === '6(11)';
+}
+
+function isVictoria62(p: { name: string; classRoom: string }): boolean {
+  return normalizeKey(p.name) === 'victoria' && normalizeClass(p.classRoom) === '6(2)';
 }
 
 function normalizeTournamentState(raw: TournamentState): TournamentState {
@@ -140,8 +149,69 @@ function normalizeTournamentState(raw: TournamentState): TournamentState {
   }
   expert.breakSize = expert.players.length;
 
-  // If Ryan 6(11) was just migrated from Beginner and any knockout rounds have 0 completed playable matches, strip them so Room 2 Expert Check-In includes him
-  if (ryanInBeginner) {
+  // Transfer Victoria 6(2) from Expert to Beginner keeping 2 pts & same W-D-L (1-0-2)
+  const victoriaInExpert = expert.players.find(isVictoria62);
+  let victoriaStats = { points: 2, buchholz: 11, progressive: 2, wins: 1, draws: 0, losses: 2 };
+  if (victoriaInExpert) {
+    if (expert.rounds.some((r) => r.stage === 'PRELIM')) {
+      const row = computeStandings(expert).find((s) => s.player.id === victoriaInExpert.id);
+      if (row) {
+        victoriaStats = {
+          points: row.points,
+          buchholz: row.buchholz,
+          progressive: row.progressive,
+          wins: row.wins,
+          draws: row.draws,
+          losses: row.losses,
+        };
+      }
+    }
+    expert.players = expert.players.filter((p) => !isVictoria62(p));
+    expert.breakSize = expert.players.length;
+  }
+  const existingVictoriaBeginner = beginner.players.find(isVictoria62);
+  if (!existingVictoriaBeginner) {
+    const maxBegSeed = beginner.players.reduce((max, p) => Math.max(max, p.seed ?? 0), 0);
+    beginner.players = [
+      ...beginner.players,
+      {
+        id: victoriaInExpert?.id ?? 'expert-bulk-1796295780667-8',
+        name: 'Victoria',
+        classRoom: '6(2)',
+        division: 'beginner',
+        seed: maxBegSeed + 1,
+        basePoints: victoriaStats.points,
+        baseBuchholz: victoriaStats.buchholz,
+        baseProgressive: victoriaStats.progressive,
+        baseWins: victoriaStats.wins,
+        baseDraws: victoriaStats.draws,
+        baseLosses: victoriaStats.losses,
+        checkedIn: true,
+        checkedInDay2: true,
+        roundCheckIn: { 1: true, 2: true, 3: true },
+        withdrawn: false,
+      },
+    ];
+  } else {
+    beginner.players = beginner.players.map((p) =>
+      isVictoria62(p)
+        ? {
+            ...p,
+            division: 'beginner',
+            basePoints: p.basePoints ?? victoriaStats.points,
+            baseBuchholz: p.baseBuchholz ?? victoriaStats.buchholz,
+            baseProgressive: p.baseProgressive ?? victoriaStats.progressive,
+            baseWins: p.baseWins ?? victoriaStats.wins,
+            baseDraws: p.baseDraws ?? victoriaStats.draws,
+            baseLosses: p.baseLosses ?? victoriaStats.losses,
+          }
+        : p
+    );
+  }
+  beginner.breakSize = beginner.players.length;
+
+  // If Ryan 6(11) or Victoria 6(2) was just migrated and any knockout rounds have 0 completed playable matches, strip them so check-in includes the updated rosters
+  if (ryanInBeginner || victoriaInExpert) {
     const hasCompletedKoMatch = (div: typeof expert) =>
       div.rounds.some(
         (r) =>

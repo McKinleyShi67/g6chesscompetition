@@ -613,10 +613,10 @@ export function computeStandings(division: DivisionState): StandingRow[] {
     accMap.set(p.id, {
       player: p,
       points: p.basePoints ?? 0,
-      progressive: 0,
-      wins: 0,
-      draws: 0,
-      losses: 0,
+      progressive: p.baseProgressive ?? 0,
+      wins: p.baseWins ?? 0,
+      draws: p.baseDraws ?? 0,
+      losses: p.baseLosses ?? 0,
       byes: 0,
       gamesPlayed: 0,
       colorBalance: 0,
@@ -728,7 +728,7 @@ export function computeStandings(division: DivisionState): StandingRow[] {
   // Compute Buchholz (sum of actual opponents' current total points)
   const rows: StandingRow[] = [];
   for (const acc of accMap.values()) {
-    let buchholz = 0;
+    let buchholz = acc.player.baseBuchholz ?? 0;
     for (const oppId of acc.opponentIds) {
       const opp = accMap.get(oppId);
       if (opp) buchholz += opp.points;

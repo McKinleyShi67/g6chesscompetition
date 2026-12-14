@@ -42,6 +42,11 @@ export interface Player {
   division: DivisionId;
   seed: number;
   basePoints?: number;
+  baseBuchholz?: number;
+  baseProgressive?: number;
+  baseWins?: number;
+  baseDraws?: number;
+  baseLosses?: number;
   pinnedRank?: number;
   checkedIn: boolean;
   checkedInDay2: boolean;

@@ -630,4 +630,60 @@ describe('G6 Chess Tournament Engine', () => {
     expect(ryanMatch.whiteSeed).toBe(5);
     expect(ryanMatch.blackSeed).toBe(12);
   });
+
+  it('transfers Victoria 6(2) from Expert to Beginner keeping 2 pts and 1-0-2 W-D-L record', () => {
+    const expPlayers = makePlayers(4, 'expert');
+    const victoria = { ...expPlayers[0], id: 'victoria-62', name: 'Victoria', classRoom: '6(2)' };
+    expPlayers[0] = victoria;
+
+    let expert: DivisionState = { ...createEmptyDivision('expert'), players: expPlayers };
+    const r1 = generateNextPrelimRound(expert)!;
+    expert = { ...expert, rounds: [r1] };
+    let vicOppId = '';
+    for (const m of r1.matches) {
+      if (m.whiteId === victoria.id) {
+        vicOppId = m.blackId!;
+        expert = applyMatchResultWithRules(expert, r1.id, m.id, 'W_WIN');
+      } else if (m.blackId === victoria.id) {
+        vicOppId = m.whiteId;
+        expert = applyMatchResultWithRules(expert, r1.id, m.id, 'B_WIN');
+      } else {
+        expert = applyMatchResultWithRules(expert, r1.id, m.id, 'DRAW');
+      }
+    }
+
+    expert = {
+      ...expert,
+      players: expert.players.filter((p) => p.id !== victoria.id),
+    };
+    const expStandings = computeStandings(expert);
+    expect(expStandings).toHaveLength(3);
+    expect(expStandings.find((s) => s.player.id === vicOppId)?.buchholz).toBe(2);
+
+    const beginner: DivisionState = {
+      ...createEmptyDivision('beginner'),
+      players: [
+        ...makePlayers(4, 'beginner'),
+        {
+          ...victoria,
+          division: 'beginner',
+          basePoints: 2,
+          baseBuchholz: 11,
+          baseProgressive: 2,
+          baseWins: 1,
+          baseDraws: 0,
+          baseLosses: 2,
+        },
+      ],
+    };
+
+    const begStandings = computeStandings(beginner);
+    const vicRow = begStandings.find((s) => s.player.id === victoria.id)!;
+    expect(vicRow.points).toBe(2);
+    expect(vicRow.wins).toBe(1);
+    expect(vicRow.draws).toBe(0);
+    expect(vicRow.losses).toBe(2);
+    expect(vicRow.buchholz).toBe(11);
+    expect(vicRow.progressive).toBe(2);
+  });
 });
