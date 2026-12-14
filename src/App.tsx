@@ -111,24 +111,43 @@ function normalizeTournamentState(raw: TournamentState): TournamentState {
     ? normDiv(raw.divisions.lateCheckIn, ['Late Check-In'])
     : createDefaultLateCheckInDivision();
 
-  // Transfer Ryan 6(11) from Beginner to Expert (seed 5, 4 pts) idempotently
-  const ryanInBeginner = beginner.players.find(isRyan611);
-  if (ryanInBeginner) {
-    beginner.players = beginner.players.filter((p) => !isRyan611(p));
-    beginner.breakSize = beginner.players.length;
+  const hasPrelimMatchesForPlayer = (div: typeof beginner, playerId: string) =>
+    div.rounds.some(
+      (r) =>
+        r.stage === 'PRELIM' &&
+        r.matches.some(
+          (m) =>
+            (m.whiteId === playerId || m.blackId === playerId) &&
+            m.result !== 'PENDING'
+        )
+    );
+
+  // Transfer Ryan 6(11) from Expert to Beginner keeping 6 points
+  const ryanInExpert = expert.players.find(isRyan611);
+  if (ryanInExpert) {
+    expert.players = expert.players.filter((p) => !isRyan611(p));
+    expert.breakSize = expert.players.length;
   }
-  const existingRyanExpert = expert.players.find(isRyan611);
-  if (!existingRyanExpert) {
-    expert.players = [
-      ...expert.players,
+  const existingRyanBeginner = beginner.players.find(isRyan611);
+  const ryanId = existingRyanBeginner?.id ?? ryanInExpert?.id ?? 'beginner-bulk-1796295754171-14';
+  const ryanHasBegPrelims = hasPrelimMatchesForPlayer(beginner, ryanId);
+  if (!existingRyanBeginner) {
+    const maxBegSeed = beginner.players.reduce((max, p) => Math.max(max, p.seed ?? 0), 0);
+    beginner.players = [
+      ...beginner.players,
       {
-        id: ryanInBeginner?.id ?? 'beginner-bulk-1796295754171-14',
+        id: ryanId,
         name: 'Ryan',
         classRoom: '6(11)',
-        division: 'expert',
-        seed: 5,
-        basePoints: 4,
-        pinnedRank: 5,
+        division: 'beginner',
+        seed: maxBegSeed + 1,
+        basePoints: ryanHasBegPrelims ? 0 : 6,
+        baseBuchholz: ryanHasBegPrelims ? undefined : 5,
+        baseProgressive: ryanHasBegPrelims ? undefined : 12,
+        baseWins: ryanHasBegPrelims ? undefined : 3,
+        baseDraws: ryanHasBegPrelims ? undefined : 0,
+        baseLosses: ryanHasBegPrelims ? undefined : 0,
+        pinnedRank: undefined,
         checkedIn: true,
         checkedInDay2: true,
         roundCheckIn: { 1: true, 2: true, 3: true },
@@ -136,18 +155,17 @@ function normalizeTournamentState(raw: TournamentState): TournamentState {
       },
     ];
   } else {
-    expert.players = expert.players.map((p) =>
+    beginner.players = beginner.players.map((p) =>
       isRyan611(p)
         ? {
             ...p,
-            division: 'expert',
-            basePoints: p.basePoints ?? 4,
-            pinnedRank: p.pinnedRank ?? 5,
+            division: 'beginner',
+            pinnedRank: undefined,
+            basePoints: ryanHasBegPrelims ? 0 : p.basePoints ?? 6,
           }
         : p
     );
   }
-  expert.breakSize = expert.players.length;
 
   // Transfer Victoria 6(2) from Expert to Beginner keeping 2 pts & same W-D-L (1-0-2)
   const victoriaInExpert = expert.players.find(isVictoria62);
@@ -170,22 +188,24 @@ function normalizeTournamentState(raw: TournamentState): TournamentState {
     expert.breakSize = expert.players.length;
   }
   const existingVictoriaBeginner = beginner.players.find(isVictoria62);
+  const victoriaId = existingVictoriaBeginner?.id ?? victoriaInExpert?.id ?? 'expert-bulk-1796295780667-8';
+  const victoriaHasBegPrelims = hasPrelimMatchesForPlayer(beginner, victoriaId);
   if (!existingVictoriaBeginner) {
     const maxBegSeed = beginner.players.reduce((max, p) => Math.max(max, p.seed ?? 0), 0);
     beginner.players = [
       ...beginner.players,
       {
-        id: victoriaInExpert?.id ?? 'expert-bulk-1796295780667-8',
+        id: victoriaId,
         name: 'Victoria',
         classRoom: '6(2)',
         division: 'beginner',
         seed: maxBegSeed + 1,
-        basePoints: victoriaStats.points,
-        baseBuchholz: victoriaStats.buchholz,
-        baseProgressive: victoriaStats.progressive,
-        baseWins: victoriaStats.wins,
-        baseDraws: victoriaStats.draws,
-        baseLosses: victoriaStats.losses,
+        basePoints: victoriaHasBegPrelims ? 0 : victoriaStats.points,
+        baseBuchholz: victoriaHasBegPrelims ? undefined : victoriaStats.buchholz,
+        baseProgressive: victoriaHasBegPrelims ? undefined : victoriaStats.progressive,
+        baseWins: victoriaHasBegPrelims ? undefined : victoriaStats.wins,
+        baseDraws: victoriaHasBegPrelims ? undefined : victoriaStats.draws,
+        baseLosses: victoriaHasBegPrelims ? undefined : victoriaStats.losses,
         checkedIn: true,
         checkedInDay2: true,
         roundCheckIn: { 1: true, 2: true, 3: true },
@@ -198,20 +218,21 @@ function normalizeTournamentState(raw: TournamentState): TournamentState {
         ? {
             ...p,
             division: 'beginner',
-            basePoints: p.basePoints ?? victoriaStats.points,
-            baseBuchholz: p.baseBuchholz ?? victoriaStats.buchholz,
-            baseProgressive: p.baseProgressive ?? victoriaStats.progressive,
-            baseWins: p.baseWins ?? victoriaStats.wins,
-            baseDraws: p.baseDraws ?? victoriaStats.draws,
-            baseLosses: p.baseLosses ?? victoriaStats.losses,
+            basePoints: victoriaHasBegPrelims ? 0 : p.basePoints ?? victoriaStats.points,
+            baseBuchholz: victoriaHasBegPrelims ? undefined : p.baseBuchholz ?? victoriaStats.buchholz,
+            baseProgressive: victoriaHasBegPrelims ? undefined : p.baseProgressive ?? victoriaStats.progressive,
+            baseWins: victoriaHasBegPrelims ? undefined : p.baseWins ?? victoriaStats.wins,
+            baseDraws: victoriaHasBegPrelims ? undefined : p.baseDraws ?? victoriaStats.draws,
+            baseLosses: victoriaHasBegPrelims ? undefined : p.baseLosses ?? victoriaStats.losses,
           }
         : p
     );
   }
   beginner.breakSize = beginner.players.length;
+  expert.breakSize = expert.players.length;
 
   // If Ryan 6(11) or Victoria 6(2) was just migrated and any knockout rounds have 0 completed playable matches, strip them so check-in includes the updated rosters
-  if (ryanInBeginner || victoriaInExpert) {
+  if (ryanInExpert || victoriaInExpert) {
     const hasCompletedKoMatch = (div: typeof expert) =>
       div.rounds.some(
         (r) =>
