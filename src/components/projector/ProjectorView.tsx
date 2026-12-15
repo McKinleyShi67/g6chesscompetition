@@ -15,6 +15,7 @@ import {
   getTargetBreakSize,
   isMatchCompleted,
   isPresentBothDays,
+  matchesBoardFilter,
   resolveMatchWinnerLoser,
 } from '../../lib/engine';
 
@@ -205,11 +206,19 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
 
   const getActiveRoundMatches = (div: DivisionState) => {
     const selectedRound = state.projectorRound ?? 'AUTO';
+    const timeSlotFilter = state.projectorTimeSlot ?? 'ALL';
+    const boardFilter = state.projectorBoardFilter ?? '';
+
     const roomMatches = (r: (typeof div.rounds)[number]) =>
       (projectorRoom === 'All Rooms'
         ? r.matches
         : r.matches.filter((m) => (m.roomName || 'Room 1') === projectorRoom)
-      ).filter((m) => m.blackId !== null);
+      ).filter(
+        (m) =>
+          m.blackId !== null &&
+          (timeSlotFilter === 'ALL' || m.timeSlot === timeSlotFilter) &&
+          matchesBoardFilter(m.boardLabel, m.boardNumber, boardFilter)
+      );
 
     const activeRound =
       selectedRound === 'AUTO'
@@ -588,12 +597,68 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
               }}
             >
               <option value="AUTO">Auto (Active Round)</option>
-              {[1, 2, 3].map((rNum) => (
-                <option key={rNum} value={String(rNum)}>
-                  Round {rNum}
-                </option>
-              ))}
+              {(() => {
+                const roundNums = new Map<number, string>();
+                for (const r of state.divisions.expert.rounds) {
+                  if (!roundNums.has(r.number)) {
+                    roundNums.set(
+                      r.number,
+                      r.stage === 'PRELIM'
+                        ? `Round ${r.number}`
+                        : `R${r.number}: ${r.elimDay ? `Day ${r.elimDay} ` : ''}${r.name}`
+                    );
+                  }
+                }
+                for (const r of state.divisions.beginner.rounds) {
+                  if (!roundNums.has(r.number)) {
+                    roundNums.set(
+                      r.number,
+                      r.stage === 'PRELIM'
+                        ? `Round ${r.number}`
+                        : `R${r.number}: ${r.elimDay ? `Day ${r.elimDay} ` : ''}${r.name}`
+                    );
+                  }
+                }
+                if (roundNums.size === 0) {
+                  [1, 2, 3].forEach((n) => roundNums.set(n, `Round ${n}`));
+                }
+                return Array.from(roundNums.entries())
+                  .sort((a, b) => a[0] - b[0])
+                  .map(([rNum, label]) => (
+                    <option key={rNum} value={String(rNum)}>
+                      {label}
+                    </option>
+                  ));
+              })()}
             </select>
+            <select
+              aria-label="Projector Time Slot"
+              className="proj-icon-btn"
+              value={state.projectorTimeSlot ?? 'ALL'}
+              onChange={(e) =>
+                onUpdateState((p) => ({
+                  ...p,
+                  projectorTimeSlot: e.target.value as 'ALL' | '12:30' | '12:40',
+                }))
+              }
+            >
+              <option value="ALL">All Times</option>
+              <option value="12:30">12:30</option>
+              <option value="12:40">12:40</option>
+            </select>
+            <input
+              aria-label="Projector Boards"
+              className="proj-icon-btn"
+              style={{ width: 135, textAlign: 'left', padding: '0 10px' }}
+              placeholder="Boards: B1-B12"
+              value={state.projectorBoardFilter ?? ''}
+              onChange={(e) =>
+                onUpdateState((p) => ({
+                  ...p,
+                  projectorBoardFilter: e.target.value,
+                }))
+              }
+            />
             <select
               aria-label="Projector Mode"
               className="proj-icon-btn"

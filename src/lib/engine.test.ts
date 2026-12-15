@@ -18,6 +18,7 @@ import {
   generateNextKnockoutRound,
   generateNextPrelimRound,
   generateSemifinalRound,
+  matchesBoardFilter,
 } from './engine';
 
 function makePlayers(count: number, division: 'expert' | 'beginner' = 'expert'): Player[] {
@@ -685,5 +686,15 @@ describe('G6 Chess Tournament Engine', () => {
     expect(vicRow.losses).toBe(2);
     expect(vicRow.buchholz).toBe(11);
     expect(vicRow.progressive).toBe(2);
+  });
+
+  it('filters projector boards by label, range, or board number via matchesBoardFilter', () => {
+    expect(matchesBoardFilter('B1', 1, '')).toBe(true);
+    expect(matchesBoardFilter('B5', 5, 'B1-B12')).toBe(true);
+    expect(matchesBoardFilter('B13', 13, 'B1-B12')).toBe(false);
+    expect(matchesBoardFilter('A3', 3, 'B1-B12')).toBe(false);
+    expect(matchesBoardFilter('A3', 3, 'A1-A8, B1-B12')).toBe(true);
+    expect(matchesBoardFilter('B7', 7, '5, 7, 9-12')).toBe(true);
+    expect(matchesBoardFilter('B8', 8, '5, 7, 9-12')).toBe(false);
   });
 });

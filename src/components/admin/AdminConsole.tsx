@@ -2045,12 +2045,83 @@ export function AdminConsole({
             }}
           >
             <option value="AUTO">Auto (Active Round)</option>
-            {[1, 2, 3].map((rNum) => (
-              <option key={rNum} value={String(rNum)}>
-                Round {rNum}
-              </option>
-            ))}
+            {(() => {
+              const roundNums = new Map<number, string>();
+              for (const r of state.divisions.expert.rounds) {
+                if (!roundNums.has(r.number)) {
+                  roundNums.set(
+                    r.number,
+                    r.stage === 'PRELIM'
+                      ? `Round ${r.number}`
+                      : `R${r.number}: ${r.elimDay ? `Day ${r.elimDay} ` : ''}${r.name}`
+                  );
+                }
+              }
+              for (const r of state.divisions.beginner.rounds) {
+                if (!roundNums.has(r.number)) {
+                  roundNums.set(
+                    r.number,
+                    r.stage === 'PRELIM'
+                      ? `Round ${r.number}`
+                      : `R${r.number}: ${r.elimDay ? `Day ${r.elimDay} ` : ''}${r.name}`
+                  );
+                }
+              }
+              if (roundNums.size === 0) {
+                [1, 2, 3].forEach((n) => roundNums.set(n, `Round ${n}`));
+              }
+              return Array.from(roundNums.entries())
+                .sort((a, b) => a[0] - b[0])
+                .map(([rNum, label]) => (
+                  <option key={rNum} value={String(rNum)}>
+                    {label}
+                  </option>
+                ));
+            })()}
           </select>
+
+          <select
+            aria-label="Projector Time Slot"
+            className="input"
+            style={{ fontSize: 12, padding: '4px 8px' }}
+            value={state.projectorTimeSlot ?? 'ALL'}
+            onChange={(e) =>
+              onUpdateState((p) => ({
+                ...p,
+                projectorTimeSlot: e.target.value as 'ALL' | '12:30' | '12:40',
+              }))
+            }
+          >
+            <option value="ALL">All Times</option>
+            <option value="12:30">12:30 Only</option>
+            <option value="12:40">12:40 Only</option>
+          </select>
+
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            <input
+              aria-label="Projector Boards"
+              className="input"
+              style={{ fontSize: 12, padding: '4px 8px', width: 175 }}
+              placeholder="Boards: All (e.g. B1-B12)"
+              value={state.projectorBoardFilter ?? ''}
+              onChange={(e) =>
+                onUpdateState((p) => ({
+                  ...p,
+                  projectorBoardFilter: e.target.value,
+                }))
+              }
+            />
+            {(state.projectorBoardFilter ?? '').trim() !== '' && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => onUpdateState((p) => ({ ...p, projectorBoardFilter: '' }))}
+                title="Show all boards on projector"
+              >
+                All
+              </button>
+            )}
+          </div>
         </div>
       </div>
 

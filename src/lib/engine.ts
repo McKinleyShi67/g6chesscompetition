@@ -2105,3 +2105,55 @@ export function createDefaultLateCheckInDivision(): DivisionState {
     })),
   };
 }
+
+export function matchesBoardFilter(
+  boardLabel: string,
+  boardNumber: number,
+  filterText: string | undefined
+): boolean {
+  const raw = (filterText ?? '').trim();
+  if (!raw) return true;
+
+  const labelUpper = boardLabel.trim().toUpperCase();
+  const tokens = raw
+    .split(/[\s,]+/)
+    .map((t) => t.trim().toUpperCase())
+    .filter(Boolean);
+  if (tokens.length === 0) return true;
+
+  for (const tok of tokens) {
+    // Range with prefix, e.g. B1-B12 or B1-12
+    const prefixRange = tok.match(/^([A-Z]+)(\d+)[-–](?:[A-Z]+)?(\d+)$/);
+    if (prefixRange) {
+      const [, prefix, startStr, endStr] = prefixRange;
+      const start = Math.min(Number(startStr), Number(endStr));
+      const end = Math.max(Number(startStr), Number(endStr));
+      if (labelUpper.startsWith(prefix) && boardNumber >= start && boardNumber <= end) {
+        return true;
+      }
+      continue;
+    }
+
+    // Numeric range, e.g. 1-12
+    const numRange = tok.match(/^(\d+)[-–](\d+)$/);
+    if (numRange) {
+      const start = Math.min(Number(numRange[1]), Number(numRange[2]));
+      const end = Math.max(Number(numRange[1]), Number(numRange[2]));
+      if (boardNumber >= start && boardNumber <= end) {
+        return true;
+      }
+      continue;
+    }
+
+    // Exact numeric board, e.g. 5
+    if (/^\d+$/.test(tok)) {
+      if (boardNumber === Number(tok)) return true;
+      continue;
+    }
+
+    // Exact label, e.g. B5 or A1
+    if (labelUpper === tok) return true;
+  }
+
+  return false;
+}

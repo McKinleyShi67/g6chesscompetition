@@ -128,6 +128,8 @@ export interface TournamentState {
   timer: TimerState;
   projectorMode: ProjectorMode;
   projectorRound?: 'AUTO' | number;
+  projectorTimeSlot?: 'ALL' | '12:30' | '12:40';
+  projectorBoardFilter?: string;
   currentElimDay?: number;
   tickerMessage: string;
 }
