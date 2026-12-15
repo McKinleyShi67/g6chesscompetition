@@ -306,31 +306,28 @@ export function AdminConsole({
     });
   };
 
-  const handleProceedToNextElimDay = (nextDay: number) => {
+  const handleProceedDivToNextElimDay = (divId: 'expert' | 'beginner', nextDay: number) => {
     onUpdateState((prev) => {
-      const nextDiv = (div: DivisionState): DivisionState => {
-        const finalRound = div.rounds.find((r) => r.stage === 'FINAL');
-        if (finalRound && isRoundCompleted(finalRound)) return div;
-        const alreadyHasSlot = div.rounds.some(
-          (r) => r.stage !== 'PRELIM' && r.elimDay === nextDay && r.elimTimeSlot === '12:30'
-        );
-        if (alreadyHasSlot) return div;
-        const nextRound = generateEliminationRoundForSlot(div, nextDay, '12:30');
-        if (!nextRound) return div;
-        return {
-          ...div,
-          rounds: [...div.rounds, nextRound],
-        };
-      };
+      const div = prev.divisions[divId];
+      const finalRound = div.rounds.find((r) => r.stage === 'FINAL');
+      if (finalRound && isRoundCompleted(finalRound)) return prev;
+      const alreadyHasSlot = div.rounds.some(
+        (r) => r.stage !== 'PRELIM' && r.elimDay === nextDay && r.elimTimeSlot === '12:30'
+      );
+      if (alreadyHasSlot) return prev;
+      const nextRound = generateEliminationRoundForSlot(div, nextDay, '12:30');
+      if (!nextRound) return prev;
 
       return {
         ...prev,
         isDemo: false,
-        currentElimDay: nextDay,
+        currentElimDay: Math.max(prev.currentElimDay ?? 1, nextDay),
         divisions: {
           ...prev.divisions,
-          expert: nextDiv(prev.divisions.expert),
-          beginner: nextDiv(prev.divisions.beginner),
+          [divId]: {
+            ...div,
+            rounds: [...div.rounds, nextRound],
+          },
         },
       };
     });
@@ -1059,7 +1056,6 @@ export function AdminConsole({
   const renderEliminationDayView = (viewDay: number) => {
     const expert = state.divisions.expert;
     const beginner = state.divisions.beginner;
-    const activeElimDay = state.currentElimDay ?? 1;
     const expertMap = new Map(expert.players.map((p) => [p.id, p]));
     const beginnerMap = new Map(beginner.players.map((p) => [p.id, p]));
 
@@ -1081,12 +1077,19 @@ export function AdminConsole({
       return Boolean(slot1240 && isRoundCompleted(slot1240));
     };
 
+    const hasDaySlot = (div: DivisionState, day: number, slot: '12:30' | '12:40') =>
+      getKnockoutRounds(div).some((r) => (r.elimDay ?? 1) === day && r.elimTimeSlot === slot);
+
     const bothDivisionsFinished = isDivFinished(expert) && isDivFinished(beginner);
-    const canProceedToNextDay =
-      viewDay === activeElimDay &&
-      !bothDivisionsFinished &&
-      isDayCompleteForDiv(expert, activeElimDay) &&
-      isDayCompleteForDiv(beginner, activeElimDay);
+    const nextDay = viewDay + 1;
+    const expertCanProceed =
+      !isDivFinished(expert) &&
+      !hasDaySlot(expert, nextDay, '12:30') &&
+      isDayCompleteForDiv(expert, viewDay);
+    const beginnerCanProceed =
+      !isDivFinished(beginner) &&
+      !hasDaySlot(beginner, nextDay, '12:30') &&
+      isDayCompleteForDiv(beginner, viewDay);
 
     const allDayRounds: Array<{ div: DivisionState; round: Round; pMap: Map<string, Player> }> = [];
     for (const r of getKnockoutRounds(expert)) {
@@ -1388,26 +1391,42 @@ export function AdminConsole({
             </span>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             {bothDivisionsFinished ? (
               <span className="admin-badge" style={{ background: '#dcfce7', color: '#166534', fontWeight: 700 }}>
                 Tournament Complete 🏆
               </span>
             ) : (
-              viewDay === activeElimDay && (
-                <button
-                  className="btn btn-sm btn-primary"
-                  disabled={!canProceedToNextDay}
-                  title={
-                    canProceedToNextDay
-                      ? `Advance both rooms to Day ${activeElimDay + 1} (12:30)`
-                      : 'Finish all Day ' + activeElimDay + ' matches in both Room 1 & Room 2 first'
-                  }
-                  onClick={() => handleProceedToNextElimDay(activeElimDay + 1)}
-                >
-                  Proceed to Day {activeElimDay + 1} →
-                </button>
-              )
+              <>
+                {(selectedRoom === 'Room 2' || selectedRoom === 'All Rooms') && !isDivFinished(expert) && !hasDaySlot(expert, nextDay, '12:30') && (
+                  <button
+                    className="btn btn-sm btn-primary"
+                    disabled={!expertCanProceed}
+                    title={
+                      expertCanProceed
+                        ? `Advance Room 2 (Expert) to Day ${nextDay} (12:30)`
+                        : `Finish all Day ${viewDay} Expert matches in Room 2 first`
+                    }
+                    onClick={() => handleProceedDivToNextElimDay('expert', nextDay)}
+                  >
+                    Proceed Room 2 (Expert) to Day {nextDay} →
+                  </button>
+                )}
+                {(selectedRoom === 'Room 1' || selectedRoom === 'All Rooms') && !isDivFinished(beginner) && !hasDaySlot(beginner, nextDay, '12:30') && (
+                  <button
+                    className="btn btn-sm btn-primary"
+                    disabled={!beginnerCanProceed}
+                    title={
+                      beginnerCanProceed
+                        ? `Advance Room 1 (Beginner) to Day ${nextDay} (12:30)`
+                        : `Finish all Day ${viewDay} Beginner matches first`
+                    }
+                    onClick={() => handleProceedDivToNextElimDay('beginner', nextDay)}
+                  >
+                    Proceed Room 1 (Beginner) to Day {nextDay} →
+                  </button>
+                )}
+              </>
             )}
           </div>
         </div>
