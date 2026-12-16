@@ -441,6 +441,7 @@ body {
    GRANDMASTER BROADCAST PROJECTOR VIEW (.projector-shell)
    ========================================================= */
 .projector-shell {
+  height: 100vh;
   min-height: 100vh;
   position: relative;
   overflow: hidden;
@@ -519,6 +520,7 @@ body {
   position: relative;
   z-index: 2;
   flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -674,6 +676,7 @@ body {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 18px;
   flex: 1;
+  min-height: 0;
 }
 
 .proj-zone-panel {
@@ -683,6 +686,7 @@ body {
   backdrop-filter: blur(12px);
   display: flex;
   flex-direction: column;
+  min-height: 0;
   overflow: hidden;
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.4);
 }
@@ -734,6 +738,21 @@ body {
   flex-direction: column;
   gap: 8px;
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.proj-board-list::-webkit-scrollbar,
+.proj-scroll-body::-webkit-scrollbar {
+  display: none;
+}
+
+.proj-scroll-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
 }
 
 .proj-match-card {

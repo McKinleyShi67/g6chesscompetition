@@ -63,9 +63,70 @@ function getInitialProjectorRoom(): ProjectorRoom {
   return 'All Rooms';
 }
 
+function AutoScrollBox({
+  className,
+  style,
+  children,
+}: {
+  className?: string;
+  style?: React.CSSProperties;
+  children: React.ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const pauseUntilRef = useRef<number>(Date.now() + 2500);
+
+  useEffect(() => {
+    let raf = 0;
+    let lastTs = performance.now();
+    let accum = 0;
+
+    const tick = (ts: number) => {
+      const dt = Math.min(100, ts - lastTs);
+      lastTs = ts;
+
+      const el = ref.current;
+      if (el && el.scrollHeight > el.clientHeight + 2 && Date.now() >= pauseUntilRef.current) {
+        const maxScroll = el.scrollHeight - el.clientHeight;
+        if (el.scrollTop >= maxScroll - 1) {
+          pauseUntilRef.current = Date.now() + 2500;
+          el.scrollTop = 0;
+          accum = 0;
+        } else {
+          accum += (dt / 1000) * 42;
+          if (accum >= 1) {
+            const step = Math.floor(accum);
+            accum -= step;
+            el.scrollTop = Math.min(maxScroll, el.scrollTop + step);
+          }
+        }
+      }
+      raf = requestAnimationFrame(tick);
+    };
+
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
+  const pauseForManual = () => {
+    pauseUntilRef.current = Date.now() + 4000;
+  };
+
+  return (
+    <div
+      ref={ref}
+      className={className}
+      style={style}
+      onWheel={pauseForManual}
+      onTouchStart={pauseForManual}
+      onMouseEnter={pauseForManual}
+    >
+      {children}
+    </div>
+  );
+}
+
 export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
   const [projectorRoom, setProjectorRoom] = useState<ProjectorRoom>(() => getInitialProjectorRoom());
-  const [pageIdx, setPageIdx] = useState(0);
   const [cycleStage, setCycleStage] = useState<'PRIMARY' | 'STANDINGS'>('PRIMARY');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -103,12 +164,6 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
   // Refresh clock for recent-result shimmer expiration
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, []);
-
-  // Auto-paginate large boards every 7 seconds
-  useEffect(() => {
-    const id = window.setInterval(() => setPageIdx((p) => p + 1), 7000);
     return () => window.clearInterval(id);
   }, []);
 
@@ -233,16 +288,13 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
     return { activeRound, matches };
   };
 
-  const renderZonePairings = (div: DivisionState, perPage = 8) => {
+  const renderZonePairings = (div: DivisionState) => {
     const playerMap = new Map(
       [...state.divisions.expert.players, ...state.divisions.beginner.players, ...div.players].map(
         (p) => [p.id, p]
       )
     );
     const { activeRound, matches } = getActiveRoundMatches(div);
-    const totalPages = Math.max(1, Math.ceil(matches.length / perPage));
-    const currentPage = pageIdx % totalPages;
-    const visible = matches.slice(currentPage * perPage, (currentPage + 1) * perPage);
     const doneCount = matches.filter(isMatchCompleted).length;
 
     return (
@@ -255,17 +307,16 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
           </div>
           <div className="proj-zone-meta mono">
             {activeRound ? `${activeRound.name} • ${doneCount}/${matches.length}` : 'Awaiting Pairings'}
-            {totalPages > 1 ? ` • Page ${currentPage + 1}/${totalPages}` : ''}
           </div>
         </div>
 
-        <div className="proj-board-list">
-          {visible.length === 0 ? (
+        <AutoScrollBox className="proj-board-list">
+          {matches.length === 0 ? (
             <div style={{ margin: 'auto', color: '#64748b', fontSize: 16, letterSpacing: '0.06em' }}>
               PAIRINGS WILL APPEAR HERE SHORTLY
             </div>
           ) : (
-            visible.map((m: Match) => {
+            matches.map((m: Match) => {
               const white = playerMap.get(m.whiteId);
               const black = m.blackId ? playerMap.get(m.blackId) : null;
               const isRecent = Boolean(m.lastResultAt && nowMs - m.lastResultAt < 6500);
@@ -323,7 +374,7 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
               );
             })
           )}
-        </div>
+        </AutoScrollBox>
       </section>
     );
   };
@@ -343,7 +394,7 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
             All {div.players.length} Advance to Knockouts
           </div>
         </div>
-        <div style={{ padding: '6px 12px', flex: 1 }}>
+        <AutoScrollBox className="proj-scroll-body" style={{ padding: '6px 12px' }}>
           <table className="proj-standings-table">
             <thead>
               <tr>
@@ -393,7 +444,7 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
               ))}
             </tbody>
           </table>
-        </div>
+        </AutoScrollBox>
       </section>
     );
   };
@@ -686,22 +737,22 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
             {(effectiveMode === 'LIVE_SPLIT' ||
               effectiveMode === 'EXPERT_ONLY' ||
               effectiveMode === 'BEGINNER_ONLY') && (
-              <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
-                {renderZonePairings(state.divisions.lateCheckIn, 12)}
+              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+                {renderZonePairings(state.divisions.lateCheckIn)}
               </div>
             )}
             {effectiveMode === 'STANDINGS' && (
-              <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
+              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
                 {renderZoneStandings(state.divisions.lateCheckIn)}
               </div>
             )}
             {effectiveMode === 'BRACKET' && (
-              <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
+              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
                 {renderZoneBracket(state.divisions.lateCheckIn)}
               </div>
             )}
             {effectiveMode === 'PODIUM' && (
-              <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
+              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
                 {renderZonePodium(state.divisions.lateCheckIn)}
               </div>
             )}
@@ -710,30 +761,30 @@ export function ProjectorView({ state, onUpdateState }: ProjectorViewProps) {
           <>
             {effectiveMode === 'LIVE_SPLIT' && (
               projectorRoom !== 'All Rooms' && getActiveRoundMatches(state.divisions.expert).matches.length === 0 ? (
-                <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
-                  {renderZonePairings(state.divisions.beginner, 12)}
+                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+                  {renderZonePairings(state.divisions.beginner)}
                 </div>
               ) : projectorRoom !== 'All Rooms' && getActiveRoundMatches(state.divisions.beginner).matches.length === 0 ? (
-                <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
-                  {renderZonePairings(state.divisions.expert, 12)}
+                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+                  {renderZonePairings(state.divisions.expert)}
                 </div>
               ) : (
                 <div className="proj-split-grid">
-                  {renderZonePairings(state.divisions.expert, 8)}
-                  {renderZonePairings(state.divisions.beginner, 8)}
+                  {renderZonePairings(state.divisions.expert)}
+                  {renderZonePairings(state.divisions.beginner)}
                 </div>
               )
             )}
 
             {effectiveMode === 'EXPERT_ONLY' && (
-              <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
-                {renderZonePairings(state.divisions.expert, 12)}
+              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+                {renderZonePairings(state.divisions.expert)}
               </div>
             )}
 
             {effectiveMode === 'BEGINNER_ONLY' && (
-              <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
-                {renderZonePairings(state.divisions.beginner, 12)}
+              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+                {renderZonePairings(state.divisions.beginner)}
               </div>
             )}
 
